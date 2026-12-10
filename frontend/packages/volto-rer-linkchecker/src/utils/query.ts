@@ -10,6 +10,8 @@ export type ReportQuery = {
   status?: Array<string | number> | null;
   /** 'INTERNAL' | 'EXTERNAL', or empty for both */
   linkType?: string | null;
+  /** workflow states of the page the link sits on, or empty for any */
+  reviewState?: string | string[] | null;
   bStart?: number;
   bSize?: number;
 };
@@ -17,6 +19,7 @@ export type ReportQuery = {
 export type ReportParams = {
   status?: string[];
   type?: string;
+  review_state?: string[];
   b_start?: number;
   b_size?: number;
 };
@@ -32,6 +35,7 @@ export type ReportParams = {
 export function buildParams({
   status,
   linkType,
+  reviewState,
   bStart,
   bSize,
 }: ReportQuery = {}): ReportParams {
@@ -44,6 +48,14 @@ export function buildParams({
   }
   if (linkType) {
     params.type = linkType;
+  }
+  // an array like status, repeated on the wire: a single pick is just the
+  // one-element case
+  const reviewStates = (
+    Array.isArray(reviewState) ? reviewState : [reviewState]
+  ).filter((value): value is string => Boolean(value));
+  if (reviewStates.length) {
+    params.review_state = reviewStates;
   }
   if (bStart) {
     // omitted when 0: the endpoint already starts from the beginning
@@ -69,6 +81,9 @@ export function buildQueryString(query: ReportQuery = {}): string {
   if (params.type) {
     search.append('type', params.type);
   }
+  (params.review_state ?? []).forEach((value) =>
+    search.append('review_state', value),
+  );
   if (params.b_start) {
     search.append('b_start', String(params.b_start));
   }

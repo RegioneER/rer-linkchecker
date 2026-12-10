@@ -10,9 +10,10 @@ A Plone addon that checks every internal and external link found in site content
 - Reports the links to a blacklisted domain (one contents must never link to, e.g. the editorial backend of the sites) without fetching them: see [Blacklisted domains](#blacklisted-domains).
 - Caches external link statuses for a configurable TTL, so repeated runs only re-check links that are due.
 - Distinguishes real broken links from bot-protection responses (`403`, `429`, LinkedIn's `999`: the link usually works for a human, so it is not counted as broken) and from `http://` links that only work over `https://` (reported apart, so the url can be updated in place).
-- Reports the conditions that are not a plain http status with their own negative status, so they can be told apart in the CSV: `-1` timeout, `-2` works only over `https` (update the link), `-3` connection error, `-4` blacklisted domain.
+- Reports the conditions that are not a plain http status with their own negative status, so they can be told apart in the CSV: `-1` timeout, `-2` works only over `https` (update the link), `-3` connection error, `-4` blacklisted domain, `-5` internal link to a content visitors cannot see (see [Links to non-public contents](#links-to-non-public-contents)).
+- Tells the workflow state of the page each link sits on (private, published, ...), and filters the report by it.
 - Does not verify TLS certificates: only reachability matters here, and many otherwise working servers omit their intermediate certificate (browsers fetch it themselves, `requests` does not), which would be reported as a broken link.
-- Exposes the results as a CSV report via `tool.get_rows()`, with the same columns and labels as the report panel: site content, link to check, link type, outcome (the status code), outcome description and the action to take (to fix, to update, to check), translated in the language of the request.
+- Exposes the results as a CSV report via `tool.get_rows()`, with the same columns and labels as the report panel: site content, its workflow state, link to check, link type, outcome (the status code), outcome description and the action to take (to fix, to update, to check), translated in the language of the request.
 - Ships a `check_broken_links` console script to run a check from the command line or from cron, without going through the web.
 
 ## Installation
@@ -54,7 +55,7 @@ with open("broken_links.csv", "w", newline="") as fh:
 `get_broken_links()` is the flat source every report is built from, and `get_rows()` is its csv
 rendering. Both include the bot-protected links (each with its own description), while
 `get_page_with_broken_links()` leaves them out: it answers "how many real problems are there".
-Filter either with `tool.filter_links(items, status=[404], link_type="EXTERNAL")`.
+Filter either with `tool.filter_links(items, status=[404], link_type="EXTERNAL", review_state=["published"])`.
 
 `check_site(ttl=3600 * 6, timeout=15, max_workers=10, connect_timeout=5, host_max_failures=3)` accepts:
 
@@ -84,6 +85,21 @@ Their links are reported as `-4`, to fix, without any request, and are not cache
 is read at every check, so changing it takes effect at the next run. The blacklist wins over
 the internal links too: when a check runs on a blacklisted domain (e.g. from the editorial
 domain of the site), the absolute links to it are reported all the same.
+
+#### Links to non-public contents
+
+An internal link to a content that exists, but that visitors (anonymous) cannot see, e.g. a
+private one, works for the editor who tries it logged in and sends a visitor to the login form.
+It is reported as `-5`, to check: publish the content or remove the link. Visibility is the
+`View` permission for `Anonymous`, read off the `allowedRolesAndUsers` index, so it follows any
+workflow and local roles, not the name of a state.
+
+It is reported only on pages visitors can see themselves: a private page linking to another
+private page is work in progress, not a problem. Both the page and the target are judged at
+check time, like everything else in the report (see below): publishing either shows at the next
+check.
+`get_page_with_broken_links()` leaves these links out, like the bot-protected ones: they work,
+for whoever may see the content.
 
 ### The `check_broken_links` console script
 
@@ -133,15 +149,22 @@ curl -u user:pass -OJ "$SITE/++api++/@linkchecker-csv"
 Both accept the same filters:
 
 - `status`: repeatable, e.g. `?status=404&status=-2` (negative values are the `STATUS_*`
-  constants: `-1` timeout, `-2` https-only, `-3` connection error, `-4` blacklisted domain).
+  constants: `-1` timeout, `-2` https-only, `-3` connection error, `-4` blacklisted domain,
+  `-5` link to a non-public content).
 - `type`: `INTERNAL` or `EXTERNAL`.
+- `review_state`: repeatable, the workflow state of the page the link sits on, e.g.
+  `?review_state=published`. The states are the site's own, so an unknown one is not an error:
+  it matches nothing. A page without a workflow (files and images, on many sites) matches no
+  state.
 
 An invalid filter value answers `400` rather than silently returning an empty report.
 
 `@linkchecker` returns `last_update` and `duration` for the whole run, `items_total`, the
 batched `items`, and a `summary` listing `{status, status_description, count}` sorted by count.
 The summary is computed over the **unfiltered** report on purpose, so the counts a UI shows in
-its filter chips do not move as filters are applied. When no check has ever run, `last_update`
+its filter chips do not move as filters are applied. `review_states` does the same for the state
+filter: `{review_state, review_state_title, count}`, the title translated in the language of the
+request, pages without a workflow left out. When no check has ever run, `last_update`
 is `null` and `items`/`summary` are empty, which a UI can tell apart from "nothing is broken".
 
 Each item describes the page it sits on with the usual plone.restapi field names, so a client
@@ -153,6 +176,8 @@ can treat it as any other content reference, and names the link's own fields apa
   "@type": "Document",
   "title": "Bandi e avvisi",
   "UID": "1a568f09734340dfba2c1a53730b9cf6",
+  "review_state": "published",
+  "review_state_title": "Published",
   "link": "https://unimc.it/careerday",
   "link_type": "EXTERNAL",
   "status": 404,
@@ -163,7 +188,20 @@ can treat it as any other content reference, and names the link's own fields apa
 ```
 
 `action` is what an editor has to do about the link: `fix` for `404` and `410` (the resource
-is gone) and `-4` (the domain must not be linked), `update` for `-2` (the url only needs `https`), `check` for any other outcome.
+is gone) and `-4` (the domain must not be linked), `update` for `-2` (the url only needs `https`), `check` for any other outcome, `-5` included.
+
+`review_state` is the workflow state of the page, and `review_state_title` its title as Plone
+shows it, translated; both are `null` for a page without a workflow.
+
+The whole report holds at the time of `last_update`: the page is stored as it was at check time
+(title, type, path, workflow state, visibility) next to the outcome of its links, so a page
+published or renamed since shows the change at the next check, like a link fixed since. Only
+two things are read when the report is read, in one catalog query for the whole report: whether
+the page still exists (contents deleted since are skipped), and the url of the site, from the
+request, since the check runs out of band with no public url to store. `@id` is that url
+followed by the stored path: a page moved since is still found, through the redirect Plone
+keeps. Reports stored by a previous version, without the page, are described from the catalog
+as it is now until the next check rewrites them.
 
 `@linkchecker-csv` returns the exact same csv the console script writes (same columns, same
 quoting), names the file after the date of the *data* rather than of the download, and repeats

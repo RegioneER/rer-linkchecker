@@ -162,6 +162,82 @@ class TestReportFilters:
         assert manager_request.get(f"/@linkchecker?{query}").status_code == 400
 
 
+@pytest.fixture
+def states_report(report):
+    """The report, with the first page published: the other stays private."""
+    with api.env.adopt_roles(["Manager"]):
+        api.content.transition(obj=report["page"], transition="publish")
+    transaction.commit()
+    return report
+
+
+class TestReviewStateFilter:
+    def test_items_carry_the_state_of_their_page(self, states_report, manager_request):
+        items = manager_request.get("/@linkchecker").json()["items"]
+        states = {
+            (item["title"], item["review_state"], item["review_state_title"])
+            for item in items
+        }
+        assert states == {
+            ("Una pagina", "published", "Published"),
+            ("Altra pagina", "private", "Private"),
+        }
+
+    def test_review_states_count_the_unfiltered_report(
+        self, states_report, manager_request
+    ):
+        """What the state filter offers, with its counts: like the summary,
+        it does not change when a filter is applied."""
+        data = manager_request.get("/@linkchecker?review_state=private").json()
+        assert data["items_total"] == 1
+        assert data["review_states"] == [
+            {
+                "review_state": "published",
+                "review_state_title": "Published",
+                "count": 3,
+            },
+            {"review_state": "private", "review_state_title": "Private", "count": 1},
+        ]
+
+    def test_filter_by_review_state(self, states_report, manager_request):
+        data = manager_request.get("/@linkchecker?review_state=private").json()
+        assert [item["link"] for item in data["items"]] == [
+            "https://example.com/also-gone"
+        ]
+        data = manager_request.get(
+            "/@linkchecker?review_state=private&review_state=published"
+        ).json()
+        assert data["items_total"] == 4
+
+    def test_unknown_state_matches_nothing(self, states_report, manager_request):
+        """The states are the site's own: not a 400, just no rows."""
+        data = manager_request.get("/@linkchecker?review_state=pending").json()
+        assert data["items_total"] == 0
+
+    def test_combined_with_the_other_filters(self, states_report, manager_request):
+        data = manager_request.get(
+            "/@linkchecker?review_state=published&type=INTERNAL"
+        ).json()
+        assert [item["link"] for item in data["items"]] == ["/resolveuid/deadbeef"]
+
+    def test_csv_honors_the_filter(self, states_report, manager_request):
+        body = manager_request.get("/@linkchecker-csv?review_state=private").text
+        _header, *rows = list(csv.reader(StringIO(body)))
+        assert [row[2] for row in rows] == ["https://example.com/also-gone"]
+        assert rows[0][1] == "Private"
+
+    def test_state_titles_follow_the_request_language(
+        self, italian, states_report, manager_request
+    ):
+        data = manager_request.get(
+            "/@linkchecker", headers={"Accept-Language": "it"}
+        ).json()
+        assert {entry["review_state_title"] for entry in data["review_states"]} == {
+            "Pubblicato",
+            "Privato",
+        }
+
+
 class TestReportBatching:
     def test_batching_links_keep_the_filters(self, report, manager_request):
         data = manager_request.get("/@linkchecker?status=404&b_size=2").json()
@@ -222,17 +298,18 @@ class TestCsvService:
         header, *rows = list(csv.reader(StringIO(body)))
         assert header == [
             "Contenuto del sito",
+            "Stato del contenuto",
             "Link da controllare",
             "Tipo di link",
             "Esito",
             "Descrizione esito",
             "Azioni sui link",
         ]
-        by_link = {row[1]: row for row in rows}
-        assert by_link["https://example.com/gone"][2] == "Esterno"
-        assert by_link["https://example.com/gone"][5] == "Correggi"
-        assert by_link["/resolveuid/deadbeef"][2] == "Interno"
-        assert by_link["https://linkedin.com/x"][5] == "Verifica"
+        by_link = {row[2]: row for row in rows}
+        assert by_link["https://example.com/gone"][3] == "Esterno"
+        assert by_link["https://example.com/gone"][6] == "Correggi"
+        assert by_link["/resolveuid/deadbeef"][3] == "Interno"
+        assert by_link["https://linkedin.com/x"][6] == "Verifica"
 
     def test_never_checked_has_a_filename_without_a_date(
         self, functional_portal, manager_request

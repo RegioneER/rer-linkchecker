@@ -1,0 +1,1 @@
+Report internal links to a content visitors cannot see (e.g. a private one) as `-5`, to check: they work for an editor logged in and send a visitor to the login form. Reported only on pages visitors can see themselves, so drafts linking to drafts stay out of the report.

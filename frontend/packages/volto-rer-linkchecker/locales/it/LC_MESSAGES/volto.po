@@ -31,6 +31,16 @@ msgstr "Richiesta non consentita"
 msgid "Connection error"
 msgstr "Errore di connessione"
 
+#. Default: "Content not visible to visitors"
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Content not visible to visitors"
+msgstr "Contenuto non visibile ai visitatori"
+
+#. Default: "Content state"
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Content state"
+msgstr "Stato del contenuto"
+
 #. Default: "Domain not allowed in contents"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Domain not allowed in contents"

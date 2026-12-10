@@ -29,6 +29,7 @@ class LinkcheckerReport(LinkcheckerService):
             "duration": tool._last_duration,
             "items_total": batch.items_total,
             "summary": self.summary(all_items),
+            "review_states": self.review_states(all_items),
             "items": [self.serialize(item) for item in batch],
         }
         links = batch.links
@@ -59,6 +60,33 @@ class LinkcheckerReport(LinkcheckerService):
                 "count": count,
             }
             for status, count in sorted(
+                counts.items(), key=lambda pair: (-pair[1], pair[0])
+            )
+        ]
+
+    def review_states(self, items):
+        """Count the links per workflow state of their page, over the
+        *unfiltered* report, for the same reason as summary: it is what the
+        state filter offers, with the count next to each choice.
+
+        Pages without a workflow have no state to filter by, so they are
+        left out here, while still counted in the report.
+        """
+        counts = {}
+        titles = {}
+        for item in items:
+            state = item["review_state"]
+            if state is None:
+                continue
+            counts[state] = counts.get(state, 0) + 1
+            titles[state] = item["review_state_title"]
+        return [
+            {
+                "review_state": state,
+                "review_state_title": titles[state],
+                "count": count,
+            }
+            for state, count in sorted(
                 counts.items(), key=lambda pair: (-pair[1], pair[0])
             )
         ]

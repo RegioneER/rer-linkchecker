@@ -9,6 +9,7 @@ from rer.linkchecker.linkchecker import LinkCheckerTool
 from rer.linkchecker.linkchecker import STATUS_BLACKLISTED
 from rer.linkchecker.linkchecker import STATUS_CONNECTION_ERROR
 from rer.linkchecker.linkchecker import STATUS_HTTPS_ONLY
+from rer.linkchecker.linkchecker import STATUS_NOT_PUBLIC
 from rer.linkchecker.linkchecker import STATUS_TIMEOUT
 from rer.linkchecker.scripts.check_broken_links import check_link
 from rer.linkchecker.scripts.check_broken_links import parse_args
@@ -294,9 +295,9 @@ class TestLinkCheckerTool:
         assert broken_links[document.UID()] == [("https://foo.com/broken", 404)]
         # the blocked ones still show in the csv, with a dedicated description
         rows = list(tool.get_rows())
-        blocked = [row for row in rows if row[3] == 999]
+        blocked = [row for row in rows if row[4] == 999]
         assert len(blocked) == 1
-        assert "Blocked by bot protection" in blocked[0][4]
+        assert "Blocked by bot protection" in blocked[0][5]
 
     def test_get_broken_links_shape(self, linkchecker_content):
         tool = linkchecker_content["tool"]
@@ -351,13 +352,14 @@ class TestLinkCheckerTool:
         header, *rows = tool.get_rows()
         assert header == [
             "Site content",
+            "Content state",
             "Link to check",
             "Link type",
             "Outcome",
             "Outcome description",
             "Link actions",
         ]
-        assert [(row[2], row[3], row[5]) for row in rows] == [
+        assert [(row[3], row[4], row[6]) for row in rows] == [
             ("External", 404, "To fix"),
             ("External", STATUS_HTTPS_ONLY, "To update"),
             ("Internal", 410, "To fix"),
@@ -789,3 +791,299 @@ class TestTimeouts:
             )
             == STATUS_TIMEOUT
         )
+
+
+@pytest.fixture
+def visibility(portal):
+    """Pages and link targets in both states of simple_publication_workflow,
+    the default workflow of the test layer, and a file, which has none."""
+    with api.env.adopt_roles(["Manager"]):
+        contents = {
+            key: api.content.create(container=portal, type="Document", title=title)
+            for key, title in (
+                ("public_page", "Pagina pubblicata"),
+                ("private_page", "Pagina privata"),
+                ("public_target", "Destinazione pubblicata"),
+                ("private_target", "Destinazione privata"),
+            )
+        }
+        for key in ("public_page", "public_target"):
+            api.content.transition(obj=contents[key], transition="publish")
+        contents["file"] = api.content.create(
+            container=portal, type="File", title="Un file"
+        )
+    contents["tool"] = api.portal.get_tool("portal_linkchecker")
+    return contents
+
+
+def link_to(*targets):
+    """Blocks linking to ``targets``, the way Volto stores internal links."""
+    return {
+        "xyz": {
+            "@type": "slate",
+            "value": [
+                {"type": "link", "data": {"url": f"/resolveuid/{target.UID()}"}}
+                for target in targets
+            ],
+        }
+    }
+
+
+class TestNotPublic:
+    """A link to a content visitors cannot see works for the editor who tries
+    it logged in, and asks a visitor to log in."""
+
+    def test_resolveuid_to_a_private_content(self, visibility):
+        tool = visibility["tool"]
+        private = visibility["private_target"].UID()
+        public = visibility["public_target"].UID()
+        assert tool._check_internal_link(f"resolveuid/{private}") == STATUS_NOT_PUBLIC
+        assert tool._check_internal_link(f"resolveuid/{public}") == 200
+        # gone is still gone, whatever its state was
+        assert tool._check_internal_link(f"resolveuid/{uuid4()}") == 404
+
+    def test_path_to_a_private_content(self, visibility):
+        tool = visibility["tool"]
+        private = visibility["private_target"]
+        public = visibility["public_target"]
+        assert tool._check_internal_link(private.absolute_url()) == STATUS_NOT_PUBLIC
+        assert tool._check_internal_link(f"/{private.getId()}") == STATUS_NOT_PUBLIC
+        assert tool._check_internal_link(public.absolute_url()) == 200
+
+    def test_publishing_the_target_fixes_the_link(self, visibility):
+        tool = visibility["tool"]
+        private = visibility["private_target"]
+        with api.env.adopt_roles(["Manager"]):
+            api.content.transition(obj=private, transition="publish")
+        assert tool._check_internal_link(f"resolveuid/{private.UID()}") == 200
+
+    def test_a_content_without_workflow_is_as_visible_as_its_container(
+        self, visibility
+    ):
+        """Files have no workflow here: they take the permissions of the
+        site, which visitors can see."""
+        tool = visibility["tool"]
+        assert (
+            tool._check_internal_link(f"resolveuid/{visibility['file'].UID()}") == 200
+        )
+
+    def test_reported_on_pages_visitors_see(self, visibility):
+        tool = visibility["tool"]
+        public_page = visibility["public_page"]
+        private_page = visibility["private_page"]
+        private_target = visibility["private_target"]
+        for page in (public_page, private_page):
+            page.blocks = link_to(private_target, visibility["public_target"])
+            tool.check_content(page)
+
+        items = list(tool.get_broken_links())
+        assert [(item["UID"], item["status"]) for item in items] == [
+            (public_page.UID(), STATUS_NOT_PUBLIC)
+        ]
+        item = items[0]
+        assert item["link"] == f"resolveuid/{private_target.UID()}"
+        assert item["link_type"] == "INTERNAL"
+        assert item["action"] == "check"
+        assert item["status_description"].startswith("Content not visible to visitors")
+
+    def test_a_draft_linking_to_a_draft_is_not_a_problem(self, visibility):
+        """Until the page is published, from the next check on: the report
+        holds at the time it was generated, the page included."""
+        tool = visibility["tool"]
+        private_page = visibility["private_page"]
+        private_page.blocks = link_to(visibility["private_target"])
+        tool.check_content(private_page)
+        assert list(tool.get_broken_links()) == []
+
+        with api.env.adopt_roles(["Manager"]):
+            api.content.transition(obj=private_page, transition="publish")
+        assert list(tool.get_broken_links()) == []
+
+        tool.check_content(private_page)
+        assert [item["status"] for item in tool.get_broken_links()] == [
+            STATUS_NOT_PUBLIC
+        ]
+
+    def test_a_draft_keeps_its_other_broken_links(self, visibility):
+        tool = visibility["tool"]
+        private_page = visibility["private_page"]
+        tool._outgoing_links[private_page.UID()] = (
+            datetime.now(),
+            [
+                (f"resolveuid/{visibility['private_target'].UID()}", STATUS_NOT_PUBLIC),
+                ("https://example.com/gone", 404),
+            ],
+        )
+        assert [item["status"] for item in tool.get_broken_links()] == [404]
+
+    def test_not_broken(self, visibility):
+        """It works, for whoever may see the content: not a broken link."""
+        tool = visibility["tool"]
+        public_page = visibility["public_page"]
+        public_page.blocks = link_to(visibility["private_target"])
+        tool.check_content(public_page)
+        assert dict(tool.get_page_with_broken_links()) == {}
+
+
+class TestReviewState:
+    def test_items_carry_the_state_of_their_page(self, visibility):
+        tool = visibility["tool"]
+        for key in ("public_page", "private_page"):
+            tool._outgoing_links[visibility[key].UID()] = (
+                datetime.now(),
+                [("https://example.com/gone", 404)],
+            )
+        states = {
+            item["title"]: (item["review_state"], item["review_state_title"])
+            for item in tool.get_broken_links()
+        }
+        assert states == {
+            "Pagina pubblicata": ("published", "Published"),
+            "Pagina privata": ("private", "Private"),
+        }
+
+    def test_as_it_was_at_check_time(self, visibility, fake_fetch):
+        """The whole report holds at the time it was generated: the page as
+        well as the outcome of its links."""
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        page.blocks = link_to(visibility["public_target"])
+        tool._outgoing_links[page.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+            tool._page_info(page),
+        )
+        with api.env.adopt_roles(["Manager"]):
+            api.content.transition(obj=page, transition="publish")
+            page.title = "Pagina rinominata"
+            page.reindexObject()
+        (item,) = tool.get_broken_links()
+        assert (item["title"], item["review_state"]) == ("Pagina privata", "private")
+
+        # until the next check
+        page.blocks = {
+            "xyz": {"@type": "slate", "value": [{"url": "https://example.com/gone"}]}
+        }
+        fake_fetch.statuses = {"example.com": 404}
+        tool.check_content(page, ttl=0)
+        (item,) = tool.get_broken_links()
+        assert (item["title"], item["review_state"]) == (
+            "Pagina rinominata",
+            "published",
+        )
+
+    def test_check_site_stores_the_page(self, visibility, fake_fetch):
+        fake_fetch.statuses = {"example.com": 404}
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        page.blocks = {
+            "xyz": {"@type": "slate", "value": [{"url": "https://example.com/gone"}]}
+        }
+        tool.check_site(ttl=0, max_workers=1)
+        _last_update, links, info = tool._outgoing_links[page.UID()]
+        assert links == [("https://example.com/gone", 404)]
+        assert info == {
+            "path": f"/{page.getId()}",
+            "title": "Pagina privata",
+            "portal_type": "Document",
+            "review_state": "private",
+            "public": False,
+        }
+
+    def test_results_stored_before_the_page_info(self, visibility):
+        """Stored by a previous version, with no page: read off the catalog,
+        until the next check rewrites them."""
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        tool._outgoing_links[page.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+        )
+        (item,) = tool.get_broken_links()
+        assert item["@id"] == page.absolute_url()
+        assert (item["title"], item["review_state"]) == ("Pagina privata", "private")
+        assert dict(tool.get_page_with_broken_links()) == {
+            page.UID(): [("https://example.com/gone", 404)]
+        }
+
+    def test_the_url_is_the_one_of_the_request(self, visibility):
+        """The check runs out of band, with no request to build a public url
+        from: the path is stored, the url of the site is read when the report
+        is read."""
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        info = tool._page_info(page)
+        assert info["path"] == f"/{page.getId()}"
+        tool._outgoing_links[page.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+            info,
+        )
+        (item,) = tool.get_broken_links()
+        assert item["@id"] == page.absolute_url()
+
+    def test_deleted_pages_are_skipped(self, visibility):
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        tool._outgoing_links[page.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+            tool._page_info(page),
+        )
+        with api.env.adopt_roles(["Manager"]):
+            api.content.delete(obj=page)
+        assert list(tool.get_broken_links()) == []
+        assert dict(tool.get_page_with_broken_links()) == {}
+
+    def test_the_site_root_is_never_deleted(self, visibility, portal):
+        """It may be missing from the catalog: still reported."""
+        tool = visibility["tool"]
+        tool._outgoing_links[portal.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+            tool._page_info(portal),
+        )
+        (item,) = tool.get_broken_links()
+        assert item["@id"] == portal.absolute_url()
+        assert item["UID"] == portal.UID()
+
+    def test_no_workflow_no_state(self, visibility):
+        tool = visibility["tool"]
+        tool._outgoing_links[visibility["file"].UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+        )
+        (item,) = tool.get_broken_links()
+        assert item["review_state"] is None
+        assert item["review_state_title"] is None
+        # an empty cell in the csv, not "None"
+        _header, row = tool.get_rows()
+        assert row[1] == ""
+
+    def test_filter_by_review_state(self, visibility):
+        tool = visibility["tool"]
+        for key in ("public_page", "private_page"):
+            tool._outgoing_links[visibility[key].UID()] = (
+                datetime.now(),
+                [("https://example.com/gone", 404)],
+            )
+        items = list(tool.get_broken_links())
+
+        private = list(tool.filter_links(items, review_state=["private"]))
+        assert [item["title"] for item in private] == ["Pagina privata"]
+
+        both = list(tool.filter_links(items, review_state=["private", "published"]))
+        assert len(both) == 2
+
+        assert list(tool.filter_links(items, review_state=["pending"])) == []
+
+    def test_csv_column(self, visibility):
+        tool = visibility["tool"]
+        page = visibility["private_page"]
+        tool._outgoing_links[page.UID()] = (
+            datetime.now(),
+            [("https://example.com/gone", 404)],
+        )
+        _header, row = tool.get_rows(review_state=["private"])
+        assert row[:3] == [page.absolute_url(), "Private", "https://example.com/gone"]
+        assert list(tool.get_rows(review_state=["published"])) == [_header]

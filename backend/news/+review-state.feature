@@ -1,0 +1,1 @@
+Tell the workflow state of the page each link sits on (`review_state`, `review_state_title`) in the report, the csv included, and filter by it with `?review_state=`. `@linkchecker` also counts the links per state in `review_states`.

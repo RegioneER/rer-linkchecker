@@ -119,6 +119,10 @@ const messages = defineMessages({
     id: 'Link type',
     defaultMessage: 'Link type',
   },
+  reviewStateFilter: {
+    id: 'Content state',
+    defaultMessage: 'Content state',
+  },
   internal: {
     id: 'Internal',
     defaultMessage: 'Internal',
@@ -184,6 +188,10 @@ const outcomes = defineMessages({
   '-4': {
     id: 'Domain not allowed in contents',
     defaultMessage: 'Domain not allowed in contents',
+  },
+  '-5': {
+    id: 'Content not visible to visitors',
+    defaultMessage: 'Content not visible to visitors',
   },
   400: {
     id: 'Invalid request',
@@ -259,6 +267,7 @@ const LinkcheckerReport = (props) => {
 
   const [selectedAction, setSelectedAction] = useState('');
   const [selectedLinkType, setSelectedLinkType] = useState('');
+  const [selectedReviewState, setSelectedReviewState] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
   const [pageSize, setPageSize] = useState(config.settings.defaultPageSize);
   const [downloading, setDownloading] = useState(false);
@@ -268,6 +277,7 @@ const LinkcheckerReport = (props) => {
     items,
     items_total: itemsTotal,
     summary,
+    review_states: reviewStates,
     last_update: lastUpdate,
     loading,
     loaded,
@@ -286,6 +296,7 @@ const LinkcheckerReport = (props) => {
         getLinkcheckerReport({
           status: statusesForAction(action, summary),
           linkType: selectedLinkType,
+          reviewState: selectedReviewState,
           bStart: pageToBStart(currentPage, pageSize),
           bSize: pageSize,
           ...rest,
@@ -296,6 +307,7 @@ const LinkcheckerReport = (props) => {
       dispatch,
       selectedAction,
       selectedLinkType,
+      selectedReviewState,
       currentPage,
       pageSize,
       summary,
@@ -320,6 +332,13 @@ const LinkcheckerReport = (props) => {
     fetchReport({ linkType, bStart: 0 });
   };
 
+  const handleReviewStateChange = (id, value) => {
+    const reviewState = value || '';
+    setSelectedReviewState(reviewState);
+    setCurrentPage(0);
+    fetchReport({ reviewState, bStart: 0 });
+  };
+
   const handlePageChange = (event, { value }) => {
     setCurrentPage(value);
     fetchReport({ bStart: pageToBStart(value, pageSize) });
@@ -341,6 +360,7 @@ const LinkcheckerReport = (props) => {
       const queryString = buildQueryString({
         status: statusesForAction(selectedAction, summary),
         linkType: selectedLinkType,
+        reviewState: selectedReviewState,
       });
       const url = expandToBackendURL(
         `/@linkchecker-csv${queryString ? `?${queryString}` : ''}`,
@@ -378,7 +398,10 @@ const LinkcheckerReport = (props) => {
 
   const neverChecked = loaded && lastUpdate === null;
   const generatedAt = formatLastUpdate(lastUpdate, intl.locale);
-  const hasFilters = Boolean(selectedAction) || Boolean(selectedLinkType);
+  const hasFilters =
+    Boolean(selectedAction) ||
+    Boolean(selectedLinkType) ||
+    Boolean(selectedReviewState);
 
   const actionLabels = {
     [ACTION_FIX]: messages.actionFix,
@@ -390,6 +413,12 @@ const LinkcheckerReport = (props) => {
     [ACTION_UPDATE]: messages.actionUpdateHelp,
     [ACTION_CHECK]: messages.actionCheckHelp,
   };
+  // the states are the site's own: offered as the report found them, titled
+  // by the backend in the reader's language, with the same counts as actions
+  const reviewStateChoices = (reviewStates || []).map((entry) => [
+    entry.review_state,
+    `${entry.review_state_title} (${entry.count})`,
+  ]);
   // the count says where the work is before anything is clicked
   const actionChoices = ACTIONS.map((action) => [
     action,
@@ -470,7 +499,7 @@ const LinkcheckerReport = (props) => {
               <div className="linkchecker-controls ui form">
                 {/* wrapped={false} drops the whole FormFieldWrapper, label
                     included, so each filter carries its own: without it the
-                    two dropdowns show a bare "Select…" and the reader cannot
+                    dropdowns show a bare "Select…" and the reader cannot
                     tell which one filters what. The widget is nested in the
                     label rather than pointed at with htmlFor, because
                     react-select puts the id it is given on the container div
@@ -510,6 +539,21 @@ const LinkcheckerReport = (props) => {
                       ['INTERNAL', intl.formatMessage(messages.internal)],
                       ['EXTERNAL', intl.formatMessage(messages.external)],
                     ]}
+                    wrapped={false}
+                  />
+                </label>
+                <label className="linkchecker-filter">
+                  <span className="linkchecker-filter-label">
+                    <FormattedMessage {...messages.reviewStateFilter} />
+                  </span>
+                  <SelectWidget
+                    id="review_state"
+                    title={intl.formatMessage(messages.reviewStateFilter)}
+                    required={false}
+                    isClearable
+                    value={selectedReviewState}
+                    onChange={handleReviewStateChange}
+                    choices={reviewStateChoices}
                     wrapped={false}
                   />
                 </label>
@@ -597,6 +641,16 @@ const LinkcheckerReport = (props) => {
                               <Link to={flattenToAppURL(item['@id'])}>
                                 {item.title}
                               </Link>
+                              {/* an attribute of the page, like the type is of
+                                  the link: a label, not a column. None for a
+                                  page without a workflow. */}
+                              {item.review_state_title && (
+                                <span
+                                  className={`linkchecker-review-state review-state-${item.review_state}`}
+                                >
+                                  {item.review_state_title}
+                                </span>
+                              )}
                             </Table.Cell>
                             <Table.Cell
                               className="linkchecker-link"

@@ -1,4 +1,5 @@
 from AccessControl import ClassSecurityInfo
+from AccessControl.PermissionRole import rolesForPermissionOn
 from Acquisition import aq_base
 from BTrees.OOBTree import OOBTree
 from concurrent.futures import as_completed
@@ -10,6 +11,7 @@ from OFS.SimpleItem import SimpleItem
 from plone import api
 from plone.dexterity.utils import iterSchemata
 from plone.restapi.serializer.utils import RESOLVEUID_RE
+from Products.CMFCore.interfaces import IContentish
 from Products.CMFCore.utils import UniqueObject
 from requests.adapters import HTTPAdapter
 from rer.linkchecker import _
@@ -130,6 +132,12 @@ STATUS_CONNECTION_ERROR = -3
 # the domain is blacklisted (see BLACKLIST_ENV): the link is wrong wherever it
 # points, and is not even fetched
 STATUS_BLACKLISTED = -4
+# the internal link points to a content that exists, but that visitors cannot
+# see (private, or anyway not viewable by anonymous): it works for the editor
+# who tries it logged in, and sends a visitor to the login form. Reported only
+# on pages visitors can see themselves (see get_broken_links): a draft linking
+# to another draft is how work in progress looks, not a problem.
+STATUS_NOT_PUBLIC = -5
 # what a host is given up on for (see DEFAULT_HOST_MAX_FAILURES). Not a
 # timeout: the server did accept the connection, and a slow page tells
 # nothing about the next one. On ambiente, applicazioni.regione… answered 200,
@@ -170,6 +178,11 @@ STATUS_DESCRIPTIONS = {
         default="Domain not allowed in contents (e.g. the editorial backend): "
         "replace the link",
     ),
+    STATUS_NOT_PUBLIC: _(
+        "status_not_public",
+        default="Content not visible to visitors (e.g. private): publish it "
+        "or remove the link",
+    ),
 }
 # any other bot-protection status (e.g. LinkedIn's 999)
 STATUS_BLOCKED = _(
@@ -192,6 +205,7 @@ UPDATE_STATUSES = {STATUS_HTTPS_ONLY}
 # looking at finds the same columns and labels
 CSV_HEADER = [
     _("column_page", default="Site content"),
+    _("column_review_state", default="Content state"),
     _("column_link", default="Link to check"),
     _("column_link_type", default="Link type"),
     _("column_status", default="Outcome"),
@@ -341,7 +355,9 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         self._last_update = None
         # duration (in seconds) of the last full site check
         self._last_duration = None
-        # UUID -> (last_update, [(link1, status1), (link2, status2), ...])
+        # UUID -> (last_update, [(link1, status1), (link2, status2), ...], page)
+        # where page describes the content as it was at check time (see
+        # _page_info). Results stored before page existed have two items.
         self._outgoing_links = OOBTree()
 
     @property
@@ -408,7 +424,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         start = datetime.now()
         logger.info("# Start checking site for links #")
         portal = api.portal.get()
-        outgoing = self._crawl_outgoing_links(portal)
+        outgoing, pages = self._crawl_outgoing_links(portal)
         statuses = self._check_links(
             outgoing,
             ttl=ttl,
@@ -417,7 +433,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
             connect_timeout=connect_timeout,
             host_max_failures=host_max_failures,
         )
-        self._store_results(outgoing, statuses)
+        self._store_results(outgoing, statuses, pages)
 
         self._last_update = datetime.now()
         self._last_duration = (self._last_update - start).total_seconds()
@@ -427,15 +443,16 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         )
 
     def _crawl_outgoing_links(self, portal):
-        """Phase 1: collect the outgoing links of every content (no network).
+        """Phase 1: collect the outgoing links of every content (no network),
+        and what the report shows about the content (see _page_info).
 
-        :return: dict content UID -> list of links
+        :return: (dict content UID -> list of links, dict content UID -> page)
         """
         catalog = api.portal.get_tool("portal_catalog")
-        brains = catalog.unrestrictedSearchResults(
-            path="/".join(portal.getPhysicalPath())
-        )
+        portal_path = "/".join(portal.getPhysicalPath())
+        brains = catalog.unrestrictedSearchResults(path=portal_path)
         outgoing = {}
+        pages = {}
         for i, brain in enumerate(log_progress(brains, "CRAWL", len(brains)), start=1):
             try:
                 obj = brain._unrestrictedGetObject()
@@ -443,7 +460,9 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                 logger.warning("[Skipping] stale catalog entry %s", brain.getPath())
                 continue
             logger.debug("[Crawling] %s", brain.getPath())
-            outgoing[obj.UID()] = self._find_links(obj)
+            uid = obj.UID()
+            outgoing[uid] = self._find_links(obj)
+            pages[uid] = self._page_info_from_brain(brain, portal_path)
             if i % CACHE_GC_EVERY == 0:
                 # keep the ZODB pickle cache under control on big sites
                 portal._p_jar.cacheGC()
@@ -455,7 +474,8 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
             portal_uid = None
         if portal_uid and portal_uid not in outgoing:
             outgoing[portal_uid] = self._find_links(portal)
-        return outgoing
+            pages[portal_uid] = self._page_info(portal)
+        return outgoing, pages
 
     def _check_links(
         self,
@@ -513,13 +533,14 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
             statuses[link] = self._check_internal_link(link)
         return statuses
 
-    def _store_results(self, outgoing, statuses):
+    def _store_results(self, outgoing, statuses, pages):
         """Phase 3: store the per-content results, dropping the stale ones."""
         now = datetime.now()
         for count, (uuid, links) in enumerate(outgoing.items(), start=1):
             self._outgoing_links[uuid] = (
                 now,
                 [(link, statuses[link]) for link in links],
+                pages[uuid],
             )
             if count % CACHE_GC_EVERY == 0:
                 transaction.savepoint(optimistic=True)
@@ -562,7 +583,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                     link, ttl=ttl, timeout=timeout, connect_timeout=connect_timeout
                 )
             results.append((link, status))
-        self._outgoing_links[uuid] = (datetime.now(), results)
+        self._outgoing_links[uuid] = (datetime.now(), results, self._page_info(content))
 
     @staticmethod
     def _is_ok(status):
@@ -607,35 +628,54 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         :return: iterator with items as
                  (uid, [(link1, status1), link2, status2), ...])
 
-        Bot-protected links (see _is_blocked) are not reported as broken, and
-        contents deleted since the last check are skipped.
+        Bot-protected links (see _is_blocked) and links to contents visitors
+        cannot see (STATUS_NOT_PUBLIC) are not reported as broken: both work,
+        the first for a human, the second for whoever may see the content.
+        Contents deleted since the last check are skipped.
         """
-        for uid, (_last_update, links) in self._outgoing_links.items():
-            if not api.content.find(UID=uid, unrestricted=True):
-                # content deleted after the last check
-                continue
+        candidates = []
+        for uid, _last_update, links, _page in self._stored_results():
             broken_links = [
                 item
                 for item in links
-                if not self._is_ok(item[1]) and not self._is_blocked(item[1])
+                if not self._is_ok(item[1])
+                and not self._is_blocked(item[1])
+                and item[1] != STATUS_NOT_PUBLIC
             ]
             if broken_links:
+                candidates.append((uid, broken_links))
+        existing = self._existing_contents(uid for uid, _links in candidates)
+        for uid, broken_links in candidates:
+            if uid in existing:
                 yield (uid, broken_links)
 
     def get_broken_links(self, request=None):
         """Iterate the stored report, one dict per broken link.
 
-        :param request: translate status_description in its language
+        :param request: translate status_description and review_state_title
+            in its language
 
         This is the flat view of the results and the single source every report
         is built from. Unlike get_page_with_broken_links, bot-protected links
         are included: they carry their own description, so a reader can tell
         "could not be verified" apart from "broken" and filter on it.
-        Contents deleted since the last check are skipped.
 
-        Deliberately unfiltered: walking the results costs one catalog lookup
-        per content, so a caller that needs both the whole set (to count) and a
-        subset (to display) walks once and filters with filter_links.
+        Everything is as it was at check time, the page included: its title,
+        type, workflow state and visibility, so the whole report holds at the
+        time it says it was generated. A page moved since is still found from
+        the stored path, through the redirect Plone keeps. Only two things are
+        read now: the url of the site, from the request, since the check runs
+        out of band, with no request to build a public url from; and whether
+        the page still exists, so contents deleted since the last check are
+        skipped. Both cost one catalog query for the whole report.
+
+        Links to non-public contents (STATUS_NOT_PUBLIC) found on a page
+        visitors cannot see either are left out: both pages are read by
+        editors only.
+
+        Deliberately unfiltered: a caller that needs both the whole set (to
+        count) and a subset (to display) walks once and filters with
+        filter_links.
 
         The page an item belongs to is described with the plone.restapi field
         names (@id, @type, title, UID), so a client can treat it as any other
@@ -645,51 +685,157 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         action (one of the ACTION_* constants) says what an editor has to do
         about the link, so a client never has to repeat the status -> action
         mapping, nor its "everything else is check" remainder.
+
+        review_state is the workflow state of the page, and review_state_title
+        its title in the language of the request. Both are None for a content
+        without a workflow.
         """
-        for uid, (last_update, links) in self._outgoing_links.items():
+        candidates = []
+        for uid, last_update, links, page in self._stored_results():
             broken = [item for item in links if not self._is_ok(item[1])]
-            if not broken:
-                continue
-            brains = api.content.find(UID=uid, unrestricted=True)
-            if not brains:
+            if broken:
+                candidates.append((uid, last_update, broken, page))
+        if not candidates:
+            return
+        portal = api.portal.get()
+        portal_path = "/".join(portal.getPhysicalPath())
+        portal_url = portal.absolute_url()
+        existing = self._existing_contents(uid for uid, *_rest in candidates)
+        # one title per state and type, rather than one workflow lookup and
+        # one translation per row
+        state_titles = {}
+        for uid, last_update, broken, page in candidates:
+            if uid not in existing:
                 # content deleted after the last check
                 continue
-            brain = brains[0]
+            if page is None:
+                # stored before the page was: described as it is now, until
+                # the next check stores it
+                page = self._legacy_page_info(existing[uid], portal, portal_path)
+            if not page["public"]:
+                broken = [item for item in broken if item[1] != STATUS_NOT_PUBLIC]
+            key = (page["review_state"], page["portal_type"])
+            if key not in state_titles:
+                state_titles[key] = self._review_state_title(*key, request=request)
+            page_fields = {
+                "@id": portal_url + page["path"],
+                "@type": page["portal_type"],
+                "title": page["title"],
+                "UID": uid,
+                "review_state": page["review_state"],
+                "review_state_title": state_titles[key],
+            }
             for link, status in broken:
-                yield {
-                    "@id": brain.getURL(),
-                    "@type": brain.portal_type,
-                    "title": brain.Title,
-                    "UID": uid,
-                    "link": link,
-                    "link_type": (
-                        "INTERNAL" if self._is_internal(link) else "EXTERNAL"
-                    ),
-                    "status": status,
-                    "status_description": self._status_description(
-                        status, request=request
-                    ),
-                    "action": self._action(status),
-                    "last_update": last_update,
-                }
+                yield dict(
+                    page_fields,
+                    **self._link_fields(link, status, request=request),
+                    last_update=last_update,
+                )
+
+    def _link_fields(self, link, status, request=None):
+        """The fields of a report item about the link itself."""
+        return {
+            "link": link,
+            "link_type": "INTERNAL" if self._is_internal(link) else "EXTERNAL",
+            "status": status,
+            "status_description": self._status_description(status, request=request),
+            "action": self._action(status),
+        }
+
+    def _stored_results(self):
+        """(uid, last_update, links, page) for every stored content.
+
+        page is None for the results stored before it was (two items instead
+        of three), which stay readable until the next check rewrites them.
+        """
+        for uid, (last_update, links, *page) in self._outgoing_links.items():
+            yield uid, last_update, links, (page[0] if page else None)
 
     @staticmethod
-    def filter_links(items, status=None, link_type=None):
+    def _existing_contents(uids):
+        """The contents among ``uids`` that still exist, as a dict UID ->
+        brain, in one catalog query rather than one per content.
+
+        The site root may be missing from the catalog, and is never deleted:
+        it is always there, with None for a brain.
+        """
+        uids = list(uids)
+        if not uids:
+            return {}
+        catalog = api.portal.get_tool("portal_catalog")
+        existing = {
+            brain.UID: brain for brain in catalog.unrestrictedSearchResults(UID=uids)
+        }
+        portal_uid = getattr(api.portal.get(), "UID", lambda: None)()
+        if portal_uid in uids:
+            existing.setdefault(portal_uid, None)
+        return existing
+
+    def _legacy_page_info(self, brain, portal, portal_path):
+        """_page_info for results stored without it: from the brain, or from
+        the site root, which may have none."""
+        if brain is None:
+            return self._page_info(portal)
+        return self._page_info_from_brain(brain, portal_path)
+
+    def _page_info(self, content):
+        """What the report shows about a content, as a plain dict stored with
+        its results, so the report reads it rather than the catalog:
+
+        - path: relative to the site, the public url being the site's url
+          read when the report is read (the check has no request to build
+          it), followed by this path
+        - title, portal_type
+        - review_state: None without a workflow
+        - public: whether visitors (anonymous) can see it, which decides
+          whether its links to non-public contents are a problem
+        """
+        portal = api.portal.get()
+        portal_path = "/".join(portal.getPhysicalPath())
+        brains = api.content.find(UID=content.UID(), unrestricted=True)
+        if brains:
+            return self._page_info_from_brain(brains[0], portal_path)
+        # the site root may not be in the catalog
+        return {
+            "path": "/".join(content.getPhysicalPath())[len(portal_path) :],
+            "title": content.Title(),
+            "portal_type": content.portal_type,
+            "review_state": api.content.get_state(obj=content, default=None),
+            "public": self._is_public_object(content),
+        }
+
+    def _page_info_from_brain(self, brain, portal_path):
+        """_page_info out of a catalog brain, without loading the content."""
+        return {
+            "path": brain.getPath()[len(portal_path) :],
+            "title": brain.Title,
+            "portal_type": brain.portal_type,
+            "review_state": brain.review_state or None,
+            "public": self._is_public(brain),
+        }
+
+    @staticmethod
+    def filter_links(items, status=None, link_type=None, review_state=None):
         """Filter get_broken_links items, the one place filtering happens.
 
         :param items: iterable of get_broken_links dicts
         :param status: keep only these statuses (iterable of int)
         :param link_type: keep only "INTERNAL" or "EXTERNAL"
+        :param review_state: keep only the pages in these workflow states
+            (iterable of state ids); a page without a workflow never matches
         """
         wanted = set(status) if status else None
+        wanted_states = set(review_state) if review_state else None
         for item in items:
             if wanted is not None and item["status"] not in wanted:
                 continue
             if link_type is not None and item["link_type"] != link_type:
                 continue
+            if wanted_states is not None and item["review_state"] not in wanted_states:
+                continue
             yield item
 
-    def get_rows(self, status=None, link_type=None, request=None):
+    def get_rows(self, status=None, link_type=None, review_state=None, request=None):
         """The report as csv rows, header included.
 
         :param request: translate the header, the labels and the descriptions
@@ -717,11 +863,15 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
             for key, label in ACTION_LABELS.items()
         }
         items = self.filter_links(
-            self.get_broken_links(request=request), status=status, link_type=link_type
+            self.get_broken_links(request=request),
+            status=status,
+            link_type=link_type,
+            review_state=review_state,
         )
         for item in items:
             yield [
                 item["@id"],
+                item["review_state_title"] or "",
                 item["link"],
                 link_types[item["link_type"]],
                 item["status"],
@@ -771,7 +921,9 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         return not link.startswith(("http://", "https://"))
 
     def _check_internal_link(self, link):
-        """Check the internal link"""
+        """Check the internal link: 404 if its target does not exist,
+        STATUS_NOT_PUBLIC if it exists but visitors cannot see it, 200
+        otherwise."""
         logger.debug("Checking internal link %s", link)
         link = link.replace(self.portal_url, "")
         # drop query string and fragment before resolving
@@ -779,20 +931,53 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         match = RESOLVEUID_RE.match(link)
         if match is not None:
             uid, _ = match.groups()
-            if api.content.find(UID=uid, unrestricted=True):
-                return 200
-            else:
+            brains = api.content.find(UID=uid, unrestricted=True)
+            if not brains:
                 return 404
-        else:
-            try:
-                if api.content.get(path=link):
-                    return 200
-            except (NotFound, IndexError):
-                return 404
+            return 200 if self._is_public(brains[0]) else STATUS_NOT_PUBLIC
+        try:
+            target = api.content.get(path=link)
+        except (NotFound, IndexError):
+            return 404
+        if not target:
+            # TODO: redirection tool
+            return 404
+        return 200 if self._is_public_object(target) else STATUS_NOT_PUBLIC
 
-        # TODO: redirection tool
+    @staticmethod
+    def _is_public(brain):
+        """Whether visitors (anonymous) can see the content of ``brain``.
 
-        return 404
+        Read off the allowedRolesAndUsers index rather than off the object:
+        it holds exactly the roles with the View permission, local roles
+        included, and loading thousands of linked contents just to ask them
+        would cost the whole ZODB cache.
+        """
+        catalog = api.portal.get_tool("portal_catalog")
+        index = catalog._catalog.getIndex("allowedRolesAndUsers")
+        return "Anonymous" in (index.getEntryForObject(brain.getRID(), None) or ())
+
+    @staticmethod
+    def _is_public_object(target):
+        """Whether visitors (anonymous) can see ``target``, for the links
+        written as a path, which resolve to an object rather than a brain.
+
+        Only contents are judged: a path may also lead to a view or a method,
+        which carry no permission settings of their own and would always look
+        private.
+        """
+        if not IContentish.providedBy(target):
+            return True
+        return "Anonymous" in rolesForPermissionOn("View", target)
+
+    @staticmethod
+    def _review_state_title(review_state, portal_type, request=None):
+        """The title of a workflow state, translated, as Plone shows it."""
+        if not review_state:
+            return None
+        workflow = api.portal.get_tool("portal_workflow")
+        title = workflow.getTitleForStateOnType(review_state, portal_type)
+        return translate(title, domain="plone", context=request)
 
     def _check_external_links(
         self,

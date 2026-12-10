@@ -34,6 +34,12 @@ describe('statusesForAction', () => {
     expect(statuses).toContain(999);
   });
 
+  it('files a link to a content visitors cannot see under "check"', () => {
+    // publishing the content or dropping the link: the editor's call
+    expect(statusesForAction(ACTION_CHECK, [])).toContain(-5);
+    expect(statusesForAction(ACTION_FIX, [])).not.toContain(-5);
+  });
+
   it('keeps out of "check" what the other two actions answer for', () => {
     const statuses = statusesForAction(ACTION_CHECK, summary);
     expect(statuses).not.toContain(404);

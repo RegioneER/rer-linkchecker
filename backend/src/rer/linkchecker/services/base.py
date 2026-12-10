@@ -31,6 +31,7 @@ class LinkcheckerService(Service):
         return {
             "status": self._status_filter(),
             "link_type": self._link_type_filter(),
+            "review_state": self._review_state_filter(),
         }
 
     def _status_filter(self):
@@ -52,6 +53,18 @@ class LinkcheckerService(Service):
                 f"Invalid status filter: {values!r}. Expected integers, "
                 "e.g. status=404 (negative values are the STATUS_* constants)."
             ) from None
+
+    def _review_state_filter(self):
+        """``?review_state=private&review_state=pending`` -> the list of ids
+
+        Not validated against a list: the states are the site's own, and an
+        unknown one simply matches nothing.
+        """
+        value = self.request.form.get("review_state")
+        if not value:
+            return None
+        values = value if isinstance(value, list) else [value]
+        return [item for item in values if item] or None
 
     def _link_type_filter(self):
         """``?type=EXTERNAL`` -> "EXTERNAL" """
