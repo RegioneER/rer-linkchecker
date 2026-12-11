@@ -185,9 +185,13 @@ const outcomes = defineMessages({
     id: 'Connection error',
     defaultMessage: 'Connection error',
   },
+  // the blacklist holds the editorial backends: their links work for the
+  // editor who tries them logged in, which is why they go unnoticed, and send
+  // a visitor to the login form. Spelled out, together with the way out.
   '-4': {
-    id: 'Domain not allowed in contents',
-    defaultMessage: 'Domain not allowed in contents',
+    id: 'Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address',
+    defaultMessage:
+      'Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address',
   },
   '-5': {
     id: 'Content not visible to visitors',
