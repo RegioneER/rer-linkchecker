@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Plone\n"
-"POT-Creation-Date: 2026-12-10T21:24:58.655Z\n"
+"POT-Creation-Date: 2026-12-11T10:33:44.605Z\n"
 "Last-Translator: Plone i18n <plone-i18n@lists.sourceforge.net>\n"
 "Language-Team: Plone i18n <plone-i18n@lists.sourceforge.net>\n"
 "Content-Type: text/plain; charset=utf-8\n"
@@ -41,11 +41,6 @@ msgstr ""
 #. Default: "Content state"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Content state"
-msgstr ""
-
-#. Default: "Domain not allowed in contents"
-#: components/LinkcheckerReport/LinkcheckerReport
-msgid "Domain not allowed in contents"
 msgstr ""
 
 #. Default: "Download CSV"
@@ -96,6 +91,11 @@ msgstr ""
 #. Default: "Link to check"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Link to check"
+msgstr ""
+
+#. Default: "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
 msgstr ""
 
 #. Default: "Link to update to HTTPS"

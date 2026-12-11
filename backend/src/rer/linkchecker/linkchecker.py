@@ -93,6 +93,29 @@ def extract_links(text):
     return links
 
 
+def strip_snapshot_parents(value):
+    """``value`` without the ``parent`` of the contents picked in a block.
+
+    The object browser saves a copy of the catalog metadata of the content an
+    editor picks (a teaser's href, its moreHref, ...), and with it the
+    ``parent`` of that content: an absolute url, of whatever host the editor
+    was working on (the editorial backend, an internal one like vm71lnx:8300)
+    and never converted to a resolveuid. No block renders it, so it is no link
+    of the page: scanned, it was reported as one that no editor could find.
+    The content's own ``@id`` is kept, it is the link.
+    """
+    if isinstance(value, list):
+        return [strip_snapshot_parents(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    is_snapshot = "@id" in value and isinstance(value.get("parent"), dict)
+    return {
+        key: strip_snapshot_parents(item)
+        for key, item in value.items()
+        if not (is_snapshot and key == "parent")
+    }
+
+
 DEFAULT_TTL = 3600 * 6
 # generous timeout: some (slow) PA servers answer in ~4-6s even unloaded, and
 # under concurrency they cross a tighter timeout and produce false -1 results
@@ -175,8 +198,9 @@ STATUS_DESCRIPTIONS = {
     ),
     STATUS_BLACKLISTED: _(
         "status_blacklisted",
-        default="Domain not allowed in contents (e.g. the editorial backend): "
-        "replace the link",
+        default="Link to the editorial backend, which requires authentication: "
+        "visitors cannot open it. Replace it with an internal link or with the "
+        "public address",
     ),
     STATUS_NOT_PUBLIC: _(
         "status_not_public",
@@ -904,7 +928,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                     text = value
                 elif isinstance(value, dict):
                     try:
-                        text = json.dumps(value)
+                        text = json.dumps(strip_snapshot_parents(value))
                     except (TypeError, ValueError):
                         continue
                 else:

@@ -152,7 +152,7 @@ msgstr ""
 msgid "status_526"
 msgstr ""
 
-#. Default: "Domain not allowed in contents (e.g. the editorial backend): replace the link"
+#. Default: "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
 #: rer-linkchecker/backend/src/rer/linkchecker/linkchecker.py:176
 msgid "status_blacklisted"
 msgstr ""

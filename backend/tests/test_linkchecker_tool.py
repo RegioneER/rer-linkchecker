@@ -11,6 +11,7 @@ from rer.linkchecker.linkchecker import STATUS_CONNECTION_ERROR
 from rer.linkchecker.linkchecker import STATUS_HTTPS_ONLY
 from rer.linkchecker.linkchecker import STATUS_NOT_PUBLIC
 from rer.linkchecker.linkchecker import STATUS_TIMEOUT
+from rer.linkchecker.linkchecker import strip_snapshot_parents
 from rer.linkchecker.scripts.check_broken_links import check_link
 from rer.linkchecker.scripts.check_broken_links import parse_args
 from urllib3.exceptions import LocationParseError
@@ -214,6 +215,77 @@ class TestExtractLinks:
             "http://federazione.lepida.it",
             "https://www.gruppolen.it",
         ]
+
+    def test_find_links_skips_the_parent_of_picked_contents(self, linkchecker_content):
+        """A teaser stores a copy of the metadata of the content it points to,
+        its parent included, with the url of the host the editor was on: no
+        block renders it, so it is no link of the page. Seen on a test site,
+        as a -4 no editor could find and a -3 to an internal host."""
+        document = linkchecker_content["document"]
+        document.blocks = {
+            "teaser": {
+                "@type": "teaser",
+                "href": [
+                    {
+                        "@id": "https://www.example.org/it/notizie/una-notizia",
+                        "UID": "abc",
+                        "title": "Una notizia",
+                        "parent": {
+                            "@id": "https://site-iam.example.org/admin/it/notizie",
+                            "UID": "def",
+                            "title": "Tutte le notizie",
+                        },
+                    }
+                ],
+                "moreHref": [
+                    {
+                        "@id": "resolveuid/def",
+                        "parent": {"@id": "http://vm71lnx:8300/site/it"},
+                    }
+                ],
+            }
+        }
+        links = linkchecker_content["tool"]._find_links(document)
+        assert sorted(links) == [
+            "https://www.example.org/it/notizie/una-notizia",
+            "resolveuid/def",
+        ]
+
+
+class TestStripSnapshotParents:
+    def test_parent_of_a_picked_content_is_dropped(self):
+        value = {"@id": "/a", "title": "A", "parent": {"@id": "https://x.it/b"}}
+        assert strip_snapshot_parents(value) == {"@id": "/a", "title": "A"}
+
+    def test_nested_in_lists_and_dicts(self):
+        value = {
+            "blocks": {
+                "b1": {"href": [{"@id": "/a", "parent": {"@id": "https://x.it"}}]}
+            }
+        }
+        assert strip_snapshot_parents(value) == {
+            "blocks": {"b1": {"href": [{"@id": "/a"}]}}
+        }
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            # not a picked content: no @id next to it
+            {"parent": {"@id": "https://x.it"}},
+            # a parent that is not a content reference
+            {"@id": "/a", "parent": "https://x.it"},
+            "https://x.it",
+            None,
+        ],
+    )
+    def test_anything_else_is_kept(self, value):
+        assert strip_snapshot_parents(value) == value
+
+    def test_the_value_is_not_modified(self):
+        """The blocks are the content's own: they are read, never changed."""
+        value = {"@id": "/a", "parent": {"@id": "https://x.it"}}
+        strip_snapshot_parents(value)
+        assert value == {"@id": "/a", "parent": {"@id": "https://x.it"}}
 
 
 class TestLinkCheckerTool:

@@ -149,10 +149,10 @@ msgstr "Server di destinazione non raggiungibile"
 msgid "status_526"
 msgstr "Certificato di sicurezza non valido"
 
-#. Default: "Domain not allowed in contents (e.g. the editorial backend): replace the link"
+#. Default: "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
 #: rer/linkchecker/linkchecker.py:176
 msgid "status_blacklisted"
-msgstr "Dominio non ammesso nei contenuti (es. il backend redazionale): sostituisci il link"
+msgstr "Link al backend redazionale, che richiede l'autenticazione: i visitatori non possono aprirlo. Sostituiscilo con un link interno o con l'indirizzo pubblico"
 
 #. Default: "Blocked by bot protection (works for a human, not verifiable)"
 #: rer/linkchecker/linkchecker.py:188

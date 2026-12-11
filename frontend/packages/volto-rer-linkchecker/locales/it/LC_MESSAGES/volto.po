@@ -41,11 +41,6 @@ msgstr "Contenuto non visibile ai visitatori"
 msgid "Content state"
 msgstr "Stato del contenuto"
 
-#. Default: "Domain not allowed in contents"
-#: components/LinkcheckerReport/LinkcheckerReport
-msgid "Domain not allowed in contents"
-msgstr "Dominio non ammesso nei contenuti"
-
 #. Default: "Download CSV"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Download CSV"
@@ -95,6 +90,11 @@ msgstr "Azioni sui link"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Link to check"
 msgstr "Link da controllare"
+
+#. Default: "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Link to the editorial backend, which requires authentication: visitors cannot open it. Replace it with an internal link or with the public address"
+msgstr "Link al backend redazionale, che richiede l'autenticazione: i visitatori non possono aprirlo. Sostituiscilo con un link interno o con l'indirizzo pubblico"
 
 #. Default: "Link to update to HTTPS"
 #: components/LinkcheckerReport/LinkcheckerReport

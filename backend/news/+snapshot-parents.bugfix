@@ -1,0 +1,1 @@
+Stop reporting the `parent` the object browser stores with a picked content (a teaser's `href`, its `moreHref`, ...) as a link of the page: an absolute url of whatever host the editor was working on, never rendered, so it showed up as a `-4` no editor could find on the page, or as a connection error to an internal host.
