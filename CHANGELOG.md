@@ -7,6 +7,34 @@
 -->
 
 <!-- towncrier release notes start -->
+## 1.1.1 (2026-12-11)
+
+### Backend
+
+
+#### New features:
+
+- Report internal links to a content visitors cannot see (e.g. a private one) as `-5`, to check: they work for an editor logged in and send a visitor to the login form. Reported only on pages visitors can see themselves, so drafts linking to drafts stay out of the report. 
+- Store each page as it was at check time (title, type, path, workflow state, visibility) next to the outcome of its links, so the whole report holds at the time it was generated. Reading the report no longer queries the catalog once per page: one query for the whole report, to skip the deleted pages. Reports stored by a previous version stay readable until the next check. 
+- Tell the workflow state of the page each link sits on (`review_state`, `review_state_title`) in the report, the csv included, and filter by it with `?review_state=`. `@linkchecker` also counts the links per state in `review_states`. 
+
+
+
+### Frontend
+
+#### Feature
+
+- Filter the report by the workflow state of the page (private, published, ...), shown next to its title, and describe the new outcome for links to contents visitors cannot see. 
+
+
+
+### Project
+
+No significant changes.
+
+
+
+
 ## 1.1.0 (2026-10-27)
 
 ### Backend

@@ -113,6 +113,27 @@
   color: #8a5a00;
 }
 
+/* the workflow state of the page, after its title: a label like the link
+   type, on its own line so a long title does not push it out of sight */
+.controlpanel-linkchecker .linkchecker-review-state {
+  display: table;
+  padding: 0.05rem 0.45rem;
+  border-radius: 0.25rem;
+  margin-top: 0.25rem;
+  background: #eceff1;
+  color: #546e7a;
+  font-size: 0.75em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* private is the state that hides the page from visitors: told apart */
+.controlpanel-linkchecker .review-state-private {
+  background: #fde0e0;
+  color: #a12626;
+}
+
 /* the theme breaks words inside every cell, cutting "Unauthorized" into
    "Unauthori/zed": here whole words. The link column keeps breaking
    anywhere, which is what a url needs. */

@@ -8,6 +8,12 @@
 
 <!-- towncrier release notes start -->
 
+## 1.1.1 (2026-12-11)
+
+### Feature
+
+- Filter the report by the workflow state of the page (private, published, ...), shown next to its title, and describe the new outcome for links to contents visitors cannot see. 
+
 ## 1.1.0 (2026-10-27)
 
 ## 1.1.0-alpha.0 (2026-10-26)

@@ -9,6 +9,8 @@ const initialState = {
   items: [],
   items_total: 0,
   summary: [],
+  // counted like summary, over the unfiltered report: the state filter's choices
+  review_states: [],
   // null means "no check has ever run", which the ui must tell apart from
   // "the last check found nothing broken": it is kept as the endpoint sends it
   last_update: null,
@@ -33,6 +35,7 @@ export default function linkchecker(state = initialState, action = {}) {
         items: action.result.items || [],
         items_total: action.result.items_total || 0,
         summary: action.result.summary || [],
+        review_states: action.result.review_states || [],
         last_update: action.result.last_update ?? null,
         duration: action.result.duration ?? null,
         loading: false,
@@ -45,6 +48,7 @@ export default function linkchecker(state = initialState, action = {}) {
         items: [],
         items_total: 0,
         summary: [],
+        review_states: [],
         loading: false,
         loaded: false,
       };

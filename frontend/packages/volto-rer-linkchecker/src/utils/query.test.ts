@@ -33,6 +33,21 @@ describe('buildParams', () => {
     });
   });
 
+  it('sends review_state as an array, a single pick included', () => {
+    expect(buildParams({ reviewState: 'private' })).toEqual({
+      review_state: ['private'],
+    });
+    expect(buildParams({ reviewState: ['private', 'pending'] })).toEqual({
+      review_state: ['private', 'pending'],
+    });
+  });
+
+  it('leaves a cleared review_state out', () => {
+    expect(buildParams({ reviewState: '' })).toEqual({});
+    expect(buildParams({ reviewState: null })).toEqual({});
+    expect(buildParams({ reviewState: [] })).toEqual({});
+  });
+
   it('passes paging through', () => {
     expect(buildParams({ bStart: 50, bSize: 25 })).toEqual({
       b_start: 50,
@@ -48,6 +63,14 @@ describe('buildQueryString', () => {
       linkType: 'INTERNAL',
     });
     expect(query).toBe('status=404&status=-2&type=INTERNAL');
+  });
+
+  it('carries the state filter, so the csv matches the table', () => {
+    const query = buildQueryString({
+      status: [404],
+      reviewState: 'published',
+    });
+    expect(query).toBe('status=404&review_state=published');
   });
 
   it('is empty when nothing is filtered, so the url stays clean', () => {

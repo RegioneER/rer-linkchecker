@@ -26,8 +26,12 @@ const FIX_STATUSES = [404, 410, -4];
 /** Reachable over https, so only the url is out of date. */
 const UPDATE_STATUSES = [-2];
 
-/** Nothing an editor can act on without going and looking. */
-const CHECK_STATUSES = [-1, -3, 400, 401, 403, 405, 429, 500, 503, 521, 526];
+/** Nothing an editor can act on without going and looking. -5 (a link to a
+ * content visitors cannot see) included: publishing it or dropping the link
+ * is a call only the editor can make. */
+const CHECK_STATUSES = [
+  -1, -3, -5, 400, 401, 403, 405, 429, 500, 503, 521, 526,
+];
 
 /**
  * The statuses to ask the endpoint for, given the action picked.
