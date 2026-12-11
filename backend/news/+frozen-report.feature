@@ -1,1 +1,0 @@
-Store each page as it was at check time (title, type, path, workflow state, visibility) next to the outcome of its links, so the whole report holds at the time it was generated. Reading the report no longer queries the catalog once per page: one query for the whole report, to skip the deleted pages. Reports stored by a previous version stay readable until the next check.
