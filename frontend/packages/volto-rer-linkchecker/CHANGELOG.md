@@ -8,6 +8,12 @@
 
 <!-- towncrier release notes start -->
 
+## 1.1.2 (2026-12-11)
+
+### Feature
+
+- Describe the `-4` outcome as a link to the editorial backend, which requires authentication and that visitors cannot open, and say how to fix it: an internal link or the public address. 
+
 ## 1.1.1 (2026-12-11)
 
 ### Feature

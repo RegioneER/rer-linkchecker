@@ -7,6 +7,37 @@
 -->
 
 <!-- towncrier release notes start -->
+## 1.1.2 (2026-12-11)
+
+### Backend
+
+
+#### New features:
+
+- Describe the `-4` outcome as what it is to an editor: a link to the editorial backend, which works for them logged in but requires authentication, so visitors cannot open it; replace it with an internal link or the public address. 
+
+
+#### Bug fixes:
+
+- Stop reporting the `parent` the object browser stores with a picked content (a teaser's `href`, its `moreHref`, ...) as a link of the page: an absolute url of whatever host the editor was working on, never rendered, so it showed up as a `-4` no editor could find on the page, or as a connection error to an internal host. 
+
+
+
+### Frontend
+
+#### Feature
+
+- Describe the `-4` outcome as a link to the editorial backend, which requires authentication and that visitors cannot open, and say how to fix it: an internal link or the public address. 
+
+
+
+### Project
+
+No significant changes.
+
+
+
+
 ## 1.1.1 (2026-12-11)
 
 ### Backend

@@ -1,1 +1,0 @@
-Describe the `-4` outcome as what it is to an editor: a link to the editorial backend, which works for them logged in but requires authentication, so visitors cannot open it; replace it with an internal link or the public address.
