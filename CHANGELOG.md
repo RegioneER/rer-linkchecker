@@ -7,6 +7,29 @@
 -->
 
 <!-- towncrier release notes start -->
+## 1.1.3 (2026-12-14)
+
+### Backend
+
+
+#### Bug fixes:
+
+- Stop reporting any of the metadata the object browser stores with a picked content (a teaser's `href`, its `moreHref`, the location of a calendar filter, ...) as a link of the page, not only its `parent`: its `getURL` and the `download` urls of its image scales are absolute urls of the host the editor was working on too, never rendered, and showed up as `-4` no editor could find. Only the content's `@id` and, for a Link, its remote url are checked. 
+
+
+
+### Frontend
+
+No significant changes.
+
+
+### Project
+
+No significant changes.
+
+
+
+
 ## 1.1.2 (2026-12-11)
 
 ### Backend
