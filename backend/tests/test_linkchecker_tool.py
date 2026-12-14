@@ -11,7 +11,7 @@ from rer.linkchecker.linkchecker import STATUS_CONNECTION_ERROR
 from rer.linkchecker.linkchecker import STATUS_HTTPS_ONLY
 from rer.linkchecker.linkchecker import STATUS_NOT_PUBLIC
 from rer.linkchecker.linkchecker import STATUS_TIMEOUT
-from rer.linkchecker.linkchecker import strip_snapshot_parents
+from rer.linkchecker.linkchecker import strip_snapshot_metadata
 from rer.linkchecker.scripts.check_broken_links import check_link
 from rer.linkchecker.scripts.check_broken_links import parse_args
 from urllib3.exceptions import LocationParseError
@@ -216,11 +216,14 @@ class TestExtractLinks:
             "https://www.gruppolen.it",
         ]
 
-    def test_find_links_skips_the_parent_of_picked_contents(self, linkchecker_content):
+    def test_find_links_skips_the_metadata_of_picked_contents(
+        self, linkchecker_content
+    ):
         """A teaser stores a copy of the metadata of the content it points to,
-        its parent included, with the url of the host the editor was on: no
-        block renders it, so it is no link of the page. Seen on a test site,
-        as a -4 no editor could find and a -3 to an internal host."""
+        with urls of the host the editor was on (its parent, its getURL, the
+        download urls of its image scales): no block renders them, so they
+        are no links of the page. Seen on a test site, as -4 no editor could
+        find and a -3 to an internal host."""
         document = linkchecker_content["document"]
         document.blocks = {
             "teaser": {
@@ -234,6 +237,21 @@ class TestExtractLinks:
                             "@id": "https://site-iam.example.org/admin/it/notizie",
                             "UID": "def",
                             "title": "Tutte le notizie",
+                        },
+                        "getURL": "https://site-iam.example.org/it/notizie/una",
+                        "image_field": "preview_image",
+                        "image_scales": {
+                            "preview_image": [
+                                {"download": "@@images/preview_image-1.jpeg"}
+                            ]
+                        },
+                        "image": {
+                            "scales": {
+                                "preview": {
+                                    "download": "https://site-iam.example.org"
+                                    "/it/notizie/una/@@images/preview_image/preview"
+                                }
+                            }
                         },
                     }
                 ],
@@ -252,10 +270,30 @@ class TestExtractLinks:
         ]
 
 
-class TestStripSnapshotParents:
-    def test_parent_of_a_picked_content_is_dropped(self):
-        value = {"@id": "/a", "title": "A", "parent": {"@id": "https://x.it/b"}}
-        assert strip_snapshot_parents(value) == {"@id": "/a", "title": "A"}
+class TestStripSnapshotMetadata:
+    def test_only_the_links_of_a_picked_content_are_kept(self):
+        value = {
+            "@id": "resolveuid/abc",
+            "title": "A",
+            "parent": {"@id": "https://x.it/b"},
+            "getURL": "https://x.it/b/a",
+            "image": {"scales": {"preview": {"download": "https://x.it/b/a/@@images"}}},
+        }
+        assert strip_snapshot_metadata(value) == {"@id": "resolveuid/abc"}
+
+    def test_the_remote_url_of_a_picked_link_is_kept(self):
+        """A Link is rendered as its remote url to anonymous users."""
+        value = {
+            "@id": "resolveuid/abc",
+            "parent": {"@id": "https://x.it/b"},
+            "getRemoteUrl": "https://www.example.org",
+            "remoteUrl": "https://www.example.org",
+        }
+        assert strip_snapshot_metadata(value) == {
+            "@id": "resolveuid/abc",
+            "getRemoteUrl": "https://www.example.org",
+            "remoteUrl": "https://www.example.org",
+        }
 
     def test_nested_in_lists_and_dicts(self):
         value = {
@@ -263,7 +301,7 @@ class TestStripSnapshotParents:
                 "b1": {"href": [{"@id": "/a", "parent": {"@id": "https://x.it"}}]}
             }
         }
-        assert strip_snapshot_parents(value) == {
+        assert strip_snapshot_metadata(value) == {
             "blocks": {"b1": {"href": [{"@id": "/a"}]}}
         }
 
@@ -279,12 +317,12 @@ class TestStripSnapshotParents:
         ],
     )
     def test_anything_else_is_kept(self, value):
-        assert strip_snapshot_parents(value) == value
+        assert strip_snapshot_metadata(value) == value
 
     def test_the_value_is_not_modified(self):
         """The blocks are the content's own: they are read, never changed."""
         value = {"@id": "/a", "parent": {"@id": "https://x.it"}}
-        strip_snapshot_parents(value)
+        strip_snapshot_metadata(value)
         assert value == {"@id": "/a", "parent": {"@id": "https://x.it"}}
 
 

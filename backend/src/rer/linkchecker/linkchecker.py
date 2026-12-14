@@ -93,27 +93,30 @@ def extract_links(text):
     return links
 
 
-def strip_snapshot_parents(value):
-    """``value`` without the ``parent`` of the contents picked in a block.
+# what a block takes from the copy of a picked content: its @id is the link,
+# and a Link content may be rendered as its remote url, for anonymous users
+SNAPSHOT_LINK_KEYS = ("@id", "remoteUrl", "getRemoteUrl")
+
+
+def strip_snapshot_metadata(value):
+    """``value`` with only the links of the contents picked in a block.
 
     The object browser saves a copy of the catalog metadata of the content an
-    editor picks (a teaser's href, its moreHref, ...), and with it the
-    ``parent`` of that content: an absolute url, of whatever host the editor
-    was working on (the editorial backend, an internal one like vm71lnx:8300)
-    and never converted to a resolveuid. No block renders it, so it is no link
-    of the page: scanned, it was reported as one that no editor could find.
-    The content's own ``@id`` is kept, it is the link.
+    editor picks (a teaser's href, its moreHref, ...): its ``parent``, its
+    ``getURL``, the ``download`` urls of its image scales, ... Only ``@id`` is
+    converted to a resolveuid when the page is saved; the rest stay absolute
+    urls of whatever host the editor was working on (the editorial backend,
+    an internal one like vm71lnx:8300). No block renders them, so they are no
+    links of the page: scanned, they were reported as ones no editor could
+    find. Of such a copy only the keys in SNAPSHOT_LINK_KEYS are kept.
     """
     if isinstance(value, list):
-        return [strip_snapshot_parents(item) for item in value]
+        return [strip_snapshot_metadata(item) for item in value]
     if not isinstance(value, dict):
         return value
-    is_snapshot = "@id" in value and isinstance(value.get("parent"), dict)
-    return {
-        key: strip_snapshot_parents(item)
-        for key, item in value.items()
-        if not (is_snapshot and key == "parent")
-    }
+    if "@id" in value and isinstance(value.get("parent"), dict):
+        return {key: value[key] for key in SNAPSHOT_LINK_KEYS if key in value}
+    return {key: strip_snapshot_metadata(item) for key, item in value.items()}
 
 
 DEFAULT_TTL = 3600 * 6
@@ -928,7 +931,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                     text = value
                 elif isinstance(value, dict):
                     try:
-                        text = json.dumps(strip_snapshot_parents(value))
+                        text = json.dumps(strip_snapshot_metadata(value))
                     except (TypeError, ValueError):
                         continue
                 else:
