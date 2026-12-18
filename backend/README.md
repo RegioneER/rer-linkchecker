@@ -13,7 +13,7 @@ A Plone addon that checks every internal and external link found in site content
 - Reports the conditions that are not a plain http status with their own negative status, so they can be told apart in the CSV: `-1` timeout, `-2` works only over `https` (update the link), `-3` connection error, `-4` blacklisted domain, `-5` internal link to a content visitors cannot see (see [Links to non-public contents](#links-to-non-public-contents)).
 - Tells the workflow state of the page each link sits on (private, published, ...), and filters the report by it.
 - Does not verify TLS certificates: only reachability matters here, and many otherwise working servers omit their intermediate certificate (browsers fetch it themselves, `requests` does not), which would be reported as a broken link.
-- Exposes the results as a CSV report via `tool.get_rows()`, with the same columns and labels as the report panel: site content, its workflow state, link to check, link type, outcome (the status code), outcome description and the action to take (to fix, to update, to check), translated in the language of the request.
+- Exposes the results as a CSV report via `tool.get_rows()`, with the same columns and labels as the report panel: site content, its workflow state, link to check, link type, where the link is (field or block), outcome (the status code), outcome description and the action to take (to fix, to update, to check), translated in the language of the request.
 - Ships a `check_broken_links` console script to run a check from the command line or from cron, without going through the web.
 
 ## Installation
@@ -183,9 +183,18 @@ can treat it as any other content reference, and names the link's own fields apa
   "status": 404,
   "status_description": "Not Found",
   "action": "fix",
+  "locations": [
+    {"field": "description", "field_title": "Summary", "block_type": null},
+    {"field": "blocks", "field_title": "Blocks", "block_type": "slate"}
+  ],
   "last_update": "2026-07-30T03:00:12"
 }
 ```
+
+`locations` says where in the page the link is, one entry per place: the field, with its title
+translated, and the `@type` of the innermost block holding the link (`null` outside blocks). A
+link in the description is reported as such, rather than looked for among the blocks. Results
+stored by a version without it have an empty list until the next check.
 
 `action` is what an editor has to do about the link: `fix` for `404` and `410` (the resource
 is gone) and `-4` (the domain must not be linked), `update` for `-2` (the url only needs `https`), `check` for any other outcome, `-5` included.

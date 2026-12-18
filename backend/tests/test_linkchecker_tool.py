@@ -190,8 +190,8 @@ class TestExtractLinks:
         assert extract_links(text) == expected
 
     def test_blocks_serialized_as_json(self):
-        """_find_links dumps the blocks to json: the escaped quotes of the
-        html inside them still end the url, as they always did."""
+        """Blocks as json, or html inside one of their strings: a quote,
+        escaped or not, ends the url."""
         text = json.dumps({
             "value": '<a href="https://a.it/x">https://a.it/x</a>.',
             "url": "https://b.it/y?z=1",
@@ -268,6 +268,48 @@ class TestExtractLinks:
             "https://www.example.org/it/notizie/una-notizia",
             "resolveuid/def",
         ]
+
+    def test_find_link_locations(self, linkchecker_content):
+        """Where each link is: the field, and the innermost block holding it.
+        Seen on a test site: a -4 in the description, which the page shows
+        as text, was looked for in the blocks."""
+        document = linkchecker_content["document"]
+        document.description = "Vedi https://site-iam.example.org/x"
+        document.blocks = {
+            "a": {
+                "@type": "slate",
+                "value": [{"children": [{"url": "https://site-iam.example.org/x"}]}],
+            },
+            "grid": {
+                "@type": "gridBlock",
+                "blocks": {
+                    "b": {
+                        "@type": "teaser",
+                        "href": [{"@id": "resolveuid/abc", "@type": "Document"}],
+                    }
+                },
+                "blocks_layout": {"items": ["b"]},
+                "title": "https://grid.example.org",
+            },
+        }
+        locations = linkchecker_content["tool"]._find_link_locations(document)
+        assert locations["https://site-iam.example.org/x"] == (
+            ("description", None),
+            ("blocks", "slate"),
+        )
+        # the @type of a picked content is no block
+        assert locations["resolveuid/abc"] == (("blocks", "teaser"),)
+        # the container's own data is the container's
+        assert locations["https://grid.example.org"] == (("blocks", "gridBlock"),)
+
+    def test_find_links_keeps_non_ascii_characters(self, linkchecker_content):
+        """Scanned as json, the url was cut at the first escaped character."""
+        document = linkchecker_content["document"]
+        document.blocks = {
+            "a": {"@type": "slate", "url": "https://it.wikipedia.org/wiki/Città"}
+        }
+        links = linkchecker_content["tool"]._find_links(document)
+        assert "https://it.wikipedia.org/wiki/Città" in links
 
 
 class TestStripSnapshotMetadata:
@@ -405,9 +447,9 @@ class TestLinkCheckerTool:
         assert broken_links[document.UID()] == [("https://foo.com/broken", 404)]
         # the blocked ones still show in the csv, with a dedicated description
         rows = list(tool.get_rows())
-        blocked = [row for row in rows if row[4] == 999]
+        blocked = [row for row in rows if row[5] == 999]
         assert len(blocked) == 1
-        assert "Blocked by bot protection" in blocked[0][5]
+        assert "Blocked by bot protection" in blocked[0][6]
 
     def test_get_broken_links_shape(self, linkchecker_content):
         tool = linkchecker_content["tool"]
@@ -465,11 +507,12 @@ class TestLinkCheckerTool:
             "Content state",
             "Link to check",
             "Link type",
+            "Where the link is",
             "Outcome",
             "Outcome description",
             "Link actions",
         ]
-        assert [(row[3], row[4], row[6]) for row in rows] == [
+        assert [(row[3], row[5], row[7]) for row in rows] == [
             ("External", 404, "To fix"),
             ("External", STATUS_HTTPS_ONLY, "To update"),
             ("Internal", 410, "To fix"),
@@ -750,7 +793,7 @@ class TestBlacklist:
         tool.check_content(document)
 
         assert tool._outgoing_links[document.UID()][1] == [
-            (f"https://{BACKEND}/x", STATUS_BLACKLISTED)
+            (f"https://{BACKEND}/x", STATUS_BLACKLISTED, (("blocks", "html"),))
         ]
         assert fake_fetch.calls == {}
 
@@ -1091,7 +1134,7 @@ class TestReviewState:
         }
         tool.check_site(ttl=0, max_workers=1)
         _last_update, links, info = tool._outgoing_links[page.UID()]
-        assert links == [("https://example.com/gone", 404)]
+        assert links == [("https://example.com/gone", 404, (("blocks", "slate"),))]
         assert info == {
             "path": f"/{page.getId()}",
             "title": "Pagina privata",

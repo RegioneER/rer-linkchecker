@@ -59,15 +59,20 @@
 }
 
 .controlpanel-linkchecker .linkchecker-col-page {
-  width: 28%;
+  width: 24%;
 }
 
 .controlpanel-linkchecker .linkchecker-col-link {
-  width: 40%;
+  width: 34%;
+}
+
+/* "Descrizione", 'Blocco "Testo"': short, one place per line */
+.controlpanel-linkchecker .linkchecker-col-location {
+  width: 12%;
 }
 
 .controlpanel-linkchecker .linkchecker-col-status {
-  width: 20%;
+  width: 18%;
 }
 
 /* one short word ("Correggi", "Verifica"): enough to fit it on one line */
@@ -138,6 +143,7 @@
    "Unauthori/zed": here whole words. The link column keeps breaking
    anywhere, which is what a url needs. */
 .controlpanel-linkchecker .linkchecker-status,
+.controlpanel-linkchecker .linkchecker-location,
 .controlpanel-linkchecker .linkchecker-action {
   word-break: normal;
 }

@@ -10,6 +10,7 @@ from http.client import responses
 from OFS.SimpleItem import SimpleItem
 from plone import api
 from plone.dexterity.utils import iterSchemata
+from plone.dexterity.utils import iterSchemataForType
 from plone.restapi.serializer.utils import RESOLVEUID_RE
 from Products.CMFCore.interfaces import IContentish
 from Products.CMFCore.utils import UniqueObject
@@ -19,11 +20,12 @@ from urllib.parse import urlparse
 from urllib3.exceptions import InsecureRequestWarning
 from zExceptions import NotFound
 from zope.i18n import translate
+from zope.i18nmessageid import Message
 from zope.interface import implementer
 from zope.interface import Interface
+from zope.interface.interfaces import ComponentLookupError
 from zope.schema import getFieldsInOrder
 
-import json
 import logging
 import os
 import re
@@ -117,6 +119,35 @@ def strip_snapshot_metadata(value):
     if "@id" in value and isinstance(value.get("parent"), dict):
         return {key: value[key] for key in SNAPSHOT_LINK_KEYS if key in value}
     return {key: strip_snapshot_metadata(item) for key, item in value.items()}
+
+
+def links_by_block(value, block_type=None):
+    """Yield (link, block_type) for every link in a json-like value.
+
+    block_type is the @type of the innermost block the link sits in: a block
+    is a value of a "blocks" mapping, wherever that mapping is (the blocks
+    field, a container block such as a grid, a blocksfield). Other @types,
+    e.g. the "Document" of a picked content, are not blocks. None outside any
+    block.
+
+    Each string is scanned on its own, rather than the json of the whole
+    value: a link in it is the same, and json would have escaped any
+    non-ascii character, cutting e.g. a link to wiki/Città at "Citt".
+    """
+    if isinstance(value, str):
+        for link in extract_links(value):
+            yield link, block_type
+    elif isinstance(value, list):
+        for item in value:
+            yield from links_by_block(item, block_type)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key == "blocks" and isinstance(item, dict):
+                for block in item.values():
+                    inner = block.get("@type") if isinstance(block, dict) else None
+                    yield from links_by_block(block, inner or block_type)
+            else:
+                yield from links_by_block(item, block_type)
 
 
 DEFAULT_TTL = 3600 * 6
@@ -235,6 +266,7 @@ CSV_HEADER = [
     _("column_review_state", default="Content state"),
     _("column_link", default="Link to check"),
     _("column_link_type", default="Link type"),
+    _("column_location", default="Where the link is"),
     _("column_status", default="Outcome"),
     _("column_status_description", default="Outcome description"),
     _("column_action", default="Link actions"),
@@ -248,6 +280,14 @@ ACTION_LABELS = {
     ACTION_UPDATE: _("action_update", default="To update"),
     ACTION_CHECK: _("action_check", default="To check"),
 }
+# where a link is, for the csv: the block types are their ids, the titles an
+# editor sees being Volto's, which the backend does not know (the panel shows
+# those)
+LOCATION_BLOCK = _("location_block", default='block "${block_type}"')
+# the blocks field has no title worth showing ("Blocks", untranslated): the
+# blocks of the page are just "block x"; any other field holding blocks (a
+# blocksfield) is named, "Header: block x"
+BLOCKS_FIELD = "blocks"
 
 
 def format_duration(seconds):
@@ -382,9 +422,12 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         self._last_update = None
         # duration (in seconds) of the last full site check
         self._last_duration = None
-        # UUID -> (last_update, [(link1, status1), (link2, status2), ...], page)
+        # UUID -> (last_update, [(link1, status1, where1), ...], page)
         # where page describes the content as it was at check time (see
-        # _page_info). Results stored before page existed have two items.
+        # _page_info), and where is a tuple of (field, block_type), the places
+        # of the content the link is in (see _find_link_locations). Results
+        # stored before page existed have two items, links stored before
+        # where existed are (link, status) pairs.
         self._outgoing_links = OOBTree()
 
     @property
@@ -473,7 +516,8 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         """Phase 1: collect the outgoing links of every content (no network),
         and what the report shows about the content (see _page_info).
 
-        :return: (dict content UID -> list of links, dict content UID -> page)
+        :return: (dict content UID -> dict link -> where, dict content UID ->
+            page), where being the places of the content the link is in
         """
         catalog = api.portal.get_tool("portal_catalog")
         portal_path = "/".join(portal.getPhysicalPath())
@@ -488,7 +532,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                 continue
             logger.debug("[Crawling] %s", brain.getPath())
             uid = obj.UID()
-            outgoing[uid] = self._find_links(obj)
+            outgoing[uid] = self._find_link_locations(obj)
             pages[uid] = self._page_info_from_brain(brain, portal_path)
             if i % CACHE_GC_EVERY == 0:
                 # keep the ZODB pickle cache under control on big sites
@@ -500,7 +544,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         except AttributeError:
             portal_uid = None
         if portal_uid and portal_uid not in outgoing:
-            outgoing[portal_uid] = self._find_links(portal)
+            outgoing[portal_uid] = self._find_link_locations(portal)
             pages[portal_uid] = self._page_info(portal)
         return outgoing, pages
 
@@ -566,7 +610,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         for count, (uuid, links) in enumerate(outgoing.items(), start=1):
             self._outgoing_links[uuid] = (
                 now,
-                [(link, statuses[link]) for link in links],
+                [(link, statuses[link], where) for link, where in links.items()],
                 pages[uuid],
             )
             if count % CACHE_GC_EVERY == 0:
@@ -600,7 +644,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         uuid = content.UID()
         domains = blacklisted_domains()
         results = []
-        for link in self._find_links(content):
+        for link, where in self._find_link_locations(content).items():
             if is_blacklisted(link, domains):
                 status = STATUS_BLACKLISTED
             elif self._is_internal(link):
@@ -609,7 +653,7 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                 status = self._check_external_link(
                     link, ttl=ttl, timeout=timeout, connect_timeout=connect_timeout
                 )
-            results.append((link, status))
+            results.append((link, status, where))
         self._outgoing_links[uuid] = (datetime.now(), results, self._page_info(content))
 
     @staticmethod
@@ -716,6 +760,11 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         review_state is the workflow state of the page, and review_state_title
         its title in the language of the request. Both are None for a content
         without a workflow.
+
+        locations says where in the page the link is: one dict per place,
+        with the field (its id and its title in the language of the request)
+        and the @type of the block holding it, None outside blocks. Empty for
+        the results stored before it was, until the next check.
         """
         candidates = []
         for uid, last_update, links, page in self._stored_results():
@@ -731,6 +780,8 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
         # one title per state and type, rather than one workflow lookup and
         # one translation per row
         state_titles = {}
+        # one title per type and field, rather than one schema walk per row
+        field_titles = {}
         for uid, last_update, broken, page in candidates:
             if uid not in existing:
                 # content deleted after the last check
@@ -752,12 +803,64 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                 "review_state": page["review_state"],
                 "review_state_title": state_titles[key],
             }
-            for link, status in broken:
+            for link, status, *where in broken:
+                locations = [
+                    self._location(
+                        page["portal_type"],
+                        field,
+                        block_type,
+                        field_titles,
+                        request=request,
+                    )
+                    for field, block_type in (where[0] if where else ())
+                ]
                 yield dict(
                     page_fields,
                     **self._link_fields(link, status, request=request),
+                    locations=locations,
                     last_update=last_update,
                 )
+
+    @staticmethod
+    def _location(portal_type, field, block_type, field_titles, request=None):
+        """One place of a page a link is in, as a report item lists it.
+
+        :param field_titles: cache (portal_type, field) -> title, shared by
+            the whole report
+        """
+        key = (portal_type, field)
+        if key not in field_titles:
+            title = None
+            try:
+                for schemata in iterSchemataForType(portal_type):
+                    if field in schemata:
+                        title = translate(
+                            schemata[field].title, domain="plone", context=request
+                        )
+                        break
+            except ComponentLookupError:
+                # a type gone since the check: the id will do
+                logger.debug("No schema for %s", portal_type, exc_info=True)
+            field_titles[key] = title or field
+        return {
+            "field": field,
+            "field_title": field_titles[key],
+            "block_type": block_type,
+        }
+
+    @staticmethod
+    def _location_label(location, request=None):
+        """Where a link is, as one line of text (the csv's)."""
+        if location["block_type"] is None:
+            return location["field_title"]
+        # the mapping goes on the message: translate ignores its own for one
+        block = translate(
+            Message(LOCATION_BLOCK, mapping={"block_type": location["block_type"]}),
+            context=request,
+        )
+        if location["field"] == BLOCKS_FIELD:
+            return block
+        return f"{location['field_title']}: {block}"
 
     def _link_fields(self, link, status, request=None):
         """The fields of a report item about the link itself."""
@@ -901,21 +1004,35 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                 item["review_state_title"] or "",
                 item["link"],
                 link_types[item["link_type"]],
+                "; ".join(
+                    self._location_label(location, request=request)
+                    for location in item["locations"]
+                ),
                 item["status"],
                 item["status_description"],
                 actions[item["action"]],
             ]
 
     def _find_links(self, item):
-        """Find links in the content
+        """The links in the content, as a list (see _find_link_locations)."""
+        return list(self._find_link_locations(item))
+
+    def _find_link_locations(self, item):
+        """Find links in the content, and where they are.
 
         Works on raw field values: blocks and richtext store internal links
         in the resolveuid/<uid> form, which is exactly what we want to check.
+
+        :return: dict link -> tuple of (field, block_type), in the order of
+            the fields: the field the link is in, and the @type of the block
+            holding it, None for a field without blocks (e.g. description,
+            text). An editor told "it is in the description" finds a link
+            the page may well not show as one.
         """
-        links = set()
+        locations = {}
         obj = aq_base(item)
         if not hasattr(obj, "portal_type"):
-            return []
+            return {}
         for schemata in iterSchemata(obj):
             # the field itself is of no use here: values are read off the
             # object, raw, whatever the field type declares
@@ -927,17 +1044,17 @@ class LinkCheckerTool(UniqueObject, SimpleItem):
                     continue
                 # plone.app.textfield RichTextValue
                 value = getattr(value, "raw", value)
-                if isinstance(value, str):
-                    text = value
-                elif isinstance(value, dict):
-                    try:
-                        text = json.dumps(strip_snapshot_metadata(value))
-                    except (TypeError, ValueError):
-                        continue
-                else:
+                if isinstance(value, dict):
+                    value = strip_snapshot_metadata(value)
+                    if name == BLOCKS_FIELD:
+                        # the field is the "blocks" mapping itself
+                        value = {BLOCKS_FIELD: value}
+                elif not isinstance(value, str):
                     continue
-                links.update(extract_links(text))
-        return list(links)
+                for link, block_type in links_by_block(value):
+                    # a dict rather than a set, to keep the order found
+                    locations.setdefault(link, {})[(name, block_type)] = None
+        return {link: tuple(where) for link, where in locations.items()}
 
     def _is_internal(self, link):
         """Check if the link is internal"""

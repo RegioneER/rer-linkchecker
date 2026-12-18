@@ -64,6 +64,11 @@ msgstr "Link da controllare"
 msgid "column_link_type"
 msgstr "Tipo di link"
 
+#. Default: "Where the link is"
+#: rer/linkchecker/linkchecker.py
+msgid "column_location"
+msgstr "Dove si trova il link"
+
 #. Default: "Site content"
 #: rer/linkchecker/linkchecker.py:207
 msgid "column_page"
@@ -93,6 +98,11 @@ msgstr "Esterno"
 #: rer/linkchecker/linkchecker.py:216
 msgid "link_type_internal"
 msgstr "Interno"
+
+#. Default: "block \"${block_type}\""
+#: rer/linkchecker/linkchecker.py
+msgid "location_block"
+msgstr "blocco \"${block_type}\""
 
 #. Default: "Bad request"
 #: rer/linkchecker/linkchecker.py:153
