@@ -234,14 +234,18 @@ def check_single_url(tool, args, url):
 def check_single_content(tool, args, obj):
     """Verify a single content's links and log them (nothing is stored)."""
     logger.info("## Links for %s ##", obj.absolute_url())
-    for link in tool._find_links(obj):
+    for link, where in tool._find_link_locations(obj).items():
         link_type, status = check_link(tool, args, link)
         logger.info(
-            "  %s  %s  %s  %s",
+            "  %s  %s  %s  %s  (in %s)",
             link,
             link_type,
             status,
             tool._status_description(status),
+            ", ".join(
+                field if block_type is None else f"{field}/{block_type}"
+                for field, block_type in where
+            ),
         )
 
 

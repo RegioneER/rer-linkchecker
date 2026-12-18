@@ -41,6 +41,7 @@ import {
   countForAction,
   statusesForAction,
 } from '../../utils/outcomes';
+import { locationParts } from '../../utils/locations';
 import './LinkcheckerReport.css';
 
 const messages = defineMessages({
@@ -146,6 +147,14 @@ const messages = defineMessages({
   columnLink: {
     id: 'Link to check',
     defaultMessage: 'Link to check',
+  },
+  columnLocation: {
+    id: 'Where the link is',
+    defaultMessage: 'Where the link is',
+  },
+  locationBlock: {
+    id: 'Block "{block}"',
+    defaultMessage: 'Block "{block}"',
   },
   // One column for code and description: the second only spells out the first.
   columnStatus: {
@@ -262,6 +271,22 @@ const outcomeText = (intl, item) =>
   outcomes[item.status]
     ? intl.formatMessage(outcomes[item.status])
     : item.status_description;
+
+/* Where a link is, one line per place: the field, the block, or both. The
+   block title is translated the way the block chooser does it, by block id. */
+const locationText = (intl, location) => {
+  const { field, blockType, blockTitle } = locationParts(
+    location,
+    config.blocks?.blocksConfig,
+  );
+  if (!blockType) {
+    return field;
+  }
+  const block = intl.formatMessage(messages.locationBlock, {
+    block: intl.formatMessage({ id: blockType, defaultMessage: blockTitle }),
+  });
+  return field ? `${field}: ${block}` : block;
+};
 
 const LinkcheckerReport = (props) => {
   const dispatch = useDispatch();
@@ -621,6 +646,9 @@ const LinkcheckerReport = (props) => {
                         <Table.HeaderCell className="linkchecker-col-link">
                           <FormattedMessage {...messages.columnLink} />
                         </Table.HeaderCell>
+                        <Table.HeaderCell className="linkchecker-col-location">
+                          <FormattedMessage {...messages.columnLocation} />
+                        </Table.HeaderCell>
                         <Table.HeaderCell className="linkchecker-col-status">
                           <FormattedMessage {...messages.columnStatus} />
                         </Table.HeaderCell>
@@ -682,6 +710,22 @@ const LinkcheckerReport = (props) => {
                               ) : (
                                 item.link
                               )}
+                            </Table.Cell>
+                            <Table.Cell
+                              className="linkchecker-location"
+                              data-label={intl.formatMessage(
+                                messages.columnLocation,
+                              )}
+                            >
+                              {/* empty for the results stored before the
+                                location was, until the next check */}
+                              {(item.locations || []).map((location) => (
+                                <div
+                                  key={`${location.field}-${location.block_type}`}
+                                >
+                                  {locationText(intl, location)}
+                                </div>
+                              ))}
                             </Table.Cell>
                             <Table.Cell
                               className="linkchecker-status"

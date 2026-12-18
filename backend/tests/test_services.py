@@ -35,7 +35,11 @@ def report(functional_portal, tool):
     tool._outgoing_links[page.UID()] = (
         LAST_UPDATE,
         [
-            ("https://example.com/gone", 404),
+            (
+                "https://example.com/gone",
+                404,
+                (("description", None), ("blocks", "slate")),
+            ),
             ("https://example.com/fine", 200),  # not broken: never reported
             ("/resolveuid/deadbeef", 404),  # internal
             ("https://linkedin.com/x", 999),  # blocked, still reported
@@ -78,6 +82,10 @@ class TestReportService:
         assert item["UID"] == report["page"].UID()
         assert item["link_type"] == "EXTERNAL"
         assert item["status"] == 404
+        assert item["locations"] == [
+            {"field": "description", "field_title": "Summary", "block_type": None},
+            {"field": "blocks", "field_title": "Blocks", "block_type": "slate"},
+        ]
         assert item["status_description"] == "Not Found"
         # the panel shows what to do on every row, filtered or not
         assert item["action"] == "fix"
@@ -301,15 +309,19 @@ class TestCsvService:
             "Stato del contenuto",
             "Link da controllare",
             "Tipo di link",
+            "Dove si trova il link",
             "Esito",
             "Descrizione esito",
             "Azioni sui link",
         ]
         by_link = {row[2]: row for row in rows}
         assert by_link["https://example.com/gone"][3] == "Esterno"
-        assert by_link["https://example.com/gone"][6] == "Correggi"
+        assert by_link["https://example.com/gone"][7] == "Correggi"
         assert by_link["/resolveuid/deadbeef"][3] == "Interno"
-        assert by_link["https://linkedin.com/x"][6] == "Verifica"
+        assert by_link["https://example.com/gone"][4] == ('Descrizione; blocco "slate"')
+        # stored before the location was: nothing to say until the next check
+        assert by_link["/resolveuid/deadbeef"][4] == ""
+        assert by_link["https://linkedin.com/x"][7] == "Verifica"
 
     def test_never_checked_has_a_filename_without_a_date(
         self, functional_portal, manager_request

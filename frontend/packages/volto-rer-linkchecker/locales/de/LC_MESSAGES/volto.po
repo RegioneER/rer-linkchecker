@@ -16,6 +16,11 @@ msgstr ""
 msgid "Access not authorized"
 msgstr ""
 
+#. Default: "Block \"{block}\""
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Block \"{block}\""
+msgstr ""
+
 #. Default: "Check blocked by too many requests"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "Check blocked by too many requests"
@@ -209,6 +214,11 @@ msgstr ""
 #. Default: "To update"
 #: components/LinkcheckerReport/LinkcheckerReport
 msgid "To update"
+msgstr ""
+
+#. Default: "Where the link is"
+#: components/LinkcheckerReport/LinkcheckerReport
+msgid "Where the link is"
 msgstr ""
 
 #. Default: "shows reachable links that point to HTTP instead of HTTPS. Edit the url, replacing http with HTTPS."

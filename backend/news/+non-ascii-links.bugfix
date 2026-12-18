@@ -1,0 +1,1 @@
+Find links with non-ascii characters whole: the blocks were scanned as json, which escapes them, so a link to `wiki/Città` was cut at `Citt` and reported as broken.
